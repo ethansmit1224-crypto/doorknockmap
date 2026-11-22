@@ -1,0 +1,12 @@
+# Never commit server-side credentials or persisted records.
+.env
+.env.*
+!.env.example
+api/.env
+api/data/
+api/config/homeworks-operations.json
+api/node_modules/
+node_modules/
+*.log
+*.pre-homeworks.bak
+.DS_Store

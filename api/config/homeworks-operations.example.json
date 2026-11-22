@@ -1,0 +1,10 @@
+{
+  "_IMPORTANT": "Example ONLY. Homeworks production GraphQL introspection is disabled. Ask HOMEWORKS support for a current SDL export and populate actual GraphQL operations. Do not set approvedAgainstSchema=true until your account's actual operations, IDs, and tax handling have been tested.",
+  "approvedAgainstSchema": false,
+  "snowTaxMode": "unverified",
+  "findCustomer": { "document": "", "variables": {}, "resultPath": "" },
+  "createCustomer": { "document": "", "variables": {}, "resultPath": "" },
+  "findProperty": { "document": "", "variables": {}, "resultPath": "" },
+  "createProperty": { "document": "", "variables": {}, "resultPath": "" },
+  "createEstimate": { "document": "", "variables": {}, "resultPath": "" }
+}

@@ -1,0 +1,45 @@
+# MN Lawn Pros DoorKnockMap + HOMEWORKS private API.
+# This blueprint creates a paid service plus persistent disk because CRM OAuth
+# refresh tokens and idempotent submission records MUST survive redeployments.
+# Review Render billing before approving this Blueprint. No secret values in git.
+services:
+  - type: web
+    name: mn-lawn-pros-d2d-api
+    runtime: node
+    plan: 0.5c-512mb
+    region: ohio
+    rootDir: api
+    buildCommand: npm install --omit=dev
+    startCommand: node server.mjs
+    healthCheckPath: /health
+    disk:
+      name: d2d-private-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: D2D_HOST
+        value: 0.0.0.0
+      - key: D2D_DATA_DIR
+        value: /var/data
+      - key: D2D_PUBLIC_BASE_URL
+        fromService:
+          name: mn-lawn-pros-d2d-api
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: D2D_ALLOWED_ORIGINS
+        value: https://ethansmit1224-crypto.github.io
+      - key: D2D_SUPABASE_URL
+        value: https://zbfibivxrqkworskpwsv.supabase.co
+      # This is a public browser publishable key (not a Supabase service-role key).
+      - key: D2D_SUPABASE_PUBLISHABLE_KEY
+        value: sb_publishable_rVaoaGxDnWmQs8GhlMne6A_60c-KkFk
+      - key: D2D_OWNER_USER_ID
+        sync: false
+      - key: D2D_ADMIN_PIN
+        sync: false
+      - key: D2D_TOKEN_ENCRYPTION_KEY
+        generateValue: true
