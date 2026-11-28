@@ -1,0 +1,206 @@
+// Zero-disk, free-tier-safe Node API for DoorKnockMap. Credentials live ONLY in Render.
+import http from "node:http";
+import { timingSafeEqual, createHash } from "node:crypto";
+import { DEFAULT_CATALOG, validateCatalog, validateQuote } from "./catalog.mjs";
+import { sdkFactory, discover, createCustomer, createEstimate } from "./zapier.mjs";
+const env=process.env;
+const port=Number(env.PORT||3000);
+const json=(res,status,data,origin="")=>{res.writeHead(status,{
+  "Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store",
+  ...(origin?{"Access-Control-Allow-Origin":origin,"Vary":"Origin"}:{})});res.end(JSON.stringify(data));};
+const allowed=(env.D2D_ALLOWED_ORIGINS||"https://ethansmit1224-crypto.github.io").split(",").map(x=>x.trim()).filter(Boolean);
+const originFor=req=>{const o=req.headers.origin||"";return allowed.includes(o)?o:"";};
+const secureStringEq=(a,b)=>{
+  const ah=createHash("sha256").update(String(a)).digest(),bh=createHash("sha256").update(String(b)).digest();
+  return timingSafeEqual(ah,bh)&&Boolean(a)&&Boolean(b);
+};
+function isConfigured(){
+  return Boolean(env.D2D_OWNER_USER_ID && env.D2D_ADMIN_PIN &&
+    env.D2D_SUPABASE_URL && env.D2D_SUPABASE_PUBLISHABLE_KEY &&
+    env.D2D_SUPABASE_SERVICE_ROLE_KEY && env.ZAPIER_CLIENT_ID && env.ZAPIER_CLIENT_SECRET);
+}
+function fetchSafe(url,options,timeout=12000){
+  return fetch(url,{...options,signal:AbortSignal.timeout(timeout)});
+}
+async function readBody(req){
+  let raw="";for await(const chunk of req){raw+=chunk;if(raw.length>25000)throw Object.assign(new Error("Payload too large."),{status:413});}
+  try{return JSON.parse(raw);}catch{throw Object.assign(new Error("Invalid JSON."),{status:400});}
+}
+function supabaseRest(table,query=""){
+  const base=env.D2D_SUPABASE_URL;
+  if(!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(base))throw Error("Supabase URL not configured.");
+  if(!["d2d_quote_state","d2d_quote_catalog","d2d_customer_index"].includes(table))throw Error("Invalid table.");
+  return base+"/rest/v1/"+table+(query?"?"+query:"");
+}
+async function db(table,{method="GET",query="",data,prefer}={}){
+  const result=await fetchSafe(supabaseRest(table,query),{
+    method,
+    headers:{"apikey":env.D2D_SUPABASE_SERVICE_ROLE_KEY,"Authorization":"Bearer "+env.D2D_SUPABASE_SERVICE_ROLE_KEY,
+      "Content-Type":"application/json",...(prefer?{"Prefer":prefer}:{})},
+    ...(data!==undefined?{body:JSON.stringify(data)}:{})
+  });
+  if(!result.ok)throw Error("Supabase database error "+result.status+". Run the SQL setup and verify private keys.");
+  if(result.status===204)return [];
+  return await result.json().catch(()=>[]);
+}
+async function readCatalog(){
+  const rows=await db("d2d_quote_catalog",{query:"id=eq.main&select=catalog&limit=1"});
+  return rows?.[0]?.catalog || DEFAULT_CATALOG;
+}
+async function saveCatalog(catalog){
+  await db("d2d_quote_catalog",{method:"POST",query:"on_conflict=id",data:{id:"main",catalog},prefer:"resolution=merge-duplicates,return=minimal"});
+}
+async function getQuote(requestId){
+  const rows=await db("d2d_quote_state",{query:"request_id=eq."+encodeURIComponent(requestId)+"&select=*&limit=1"});
+  return rows?.[0]||null;
+}
+async function updateQuote(requestId,changes){
+  await db("d2d_quote_state",{method:"PATCH",query:"request_id=eq."+encodeURIComponent(requestId),
+    data:{...changes,updated_at:new Date().toISOString()},prefer:"return=minimal"});
+}
+async function claimQuote(q,userId){
+  const normalized=JSON.stringify(q);
+  const inserted=await db("d2d_quote_state",{method:"POST",query:"on_conflict=request_id",
+    data:{request_id:q.requestId,user_id:userId,request_payload:q,status:"processing",estimate_ids:[]},
+    prefer:"resolution=ignore-duplicates,return=representation"});
+  if(inserted.length)return {isNew:true,record:inserted[0]};
+  const existing=await getQuote(q.requestId);
+  if(!existing)throw Error("Quote state unavailable after duplicate submission.");
+  if(existing.user_id!==userId || JSON.stringify(existing.request_payload)!==normalized)throw Object.assign(new Error("Request ID already exists with different details."),{status:409});
+  return {isNew:false,record:existing};
+}
+function publicQuote(row){
+  return {requestId:row.request_id,status:row.status,
+    customerId:row.customer_id||null,estimateIds:row.estimate_ids||[],
+    message:row.message||"Please review and send the estimates in HOMEWORKS."};
+}
+function contactKeys(q){
+  const cleanPhone=(q.customer.phone||"").replace(/\D/g,"");
+  return [...new Set([
+    q.customer.email?"email:"+q.customer.email.toLowerCase():"",
+    cleanPhone?"phone:"+cleanPhone:"",
+  ].filter(Boolean).map(x=>createHash("sha256").update(x).digest("hex")))];
+}
+async function existingCustomer(q){
+  const keys=contactKeys(q);
+  for(const key of keys){
+    const rows=await db("d2d_customer_index",{query:"contact_key=eq."+key+"&select=customer_id&limit=1"});
+    if(rows?.[0]?.customer_id)return rows[0].customer_id;
+  }
+  return null;
+}
+async function rememberCustomer(q,customerId){
+  const keys=contactKeys(q);
+  if(keys.length)await db("d2d_customer_index",{method:"POST",query:"on_conflict=contact_key",
+    data:keys.map(contact_key=>({contact_key,customer_id:customerId})),
+    prefer:"resolution=merge-duplicates,return=minimal"});
+}
+async function authorize(req){
+  const bearer=String(req.headers.authorization||"");
+  if(!/^Bearer [^\s]+$/.test(bearer))throw Object.assign(new Error("Sign in under DoorKnockMap > Account first."),{status:401});
+  if(!env.D2D_SUPABASE_URL || !env.D2D_SUPABASE_PUBLISHABLE_KEY)throw Error("Supabase auth is not configured.");
+  const r=await fetchSafe(env.D2D_SUPABASE_URL+"/auth/v1/user",{
+    headers:{"apikey":env.D2D_SUPABASE_PUBLISHABLE_KEY,"Authorization":bearer}
+  });
+  if(!r.ok)throw Object.assign(new Error("DoorKnockMap sign-in expired; sign in again."),{status:401});
+  const user=await r.json();
+  const permitted=[env.D2D_OWNER_USER_ID,...(env.D2D_ALLOWED_USER_IDS||"").split(",")].map(x=>x.trim()).filter(Boolean);
+  if(!permitted.includes(user?.id))throw Object.assign(new Error("This DoorKnockMap account is not approved for CRM quoting."),{status:403});
+  return user.id;
+}
+async function runLiveQuote(q,userId){
+  // Ensure the SDK connection and action-field schemas work BEFORE writing quote state.
+  const sdk=sdkFactory(),connection=await discover(sdk);
+  const {isNew,record}=await claimQuote(q,userId);
+  if(!isNew)return {status:record.status==="created"?200:409,body:publicQuote(record)};
+  let customerId=null,ids=[];
+  try{
+    customerId=await existingCustomer(q);
+    if(!customerId)customerId=await createCustomer(sdk,connection,q);
+    await updateQuote(q.requestId,{customer_id:customerId});
+    await rememberCustomer(q,customerId);
+    for(let i=0;i<q.items.length;i++){
+      const id=await createEstimate(sdk,connection,q,q.items[i],customerId,i);
+      ids.push(id);
+      await updateQuote(q.requestId,{estimate_ids:ids});
+    }
+    const message="Created "+ids.length+" estimate"+(ids.length===1?"":"s")+" in HOMEWORKS. Not sent — open HOMEWORKS to review and send.";
+    await updateQuote(q.requestId,{status:"created",estimate_ids:ids,message});
+    return {status:200,body:{status:"created",customerId,estimateIds:ids,message}};
+  }catch(err){
+    // A timeout or partial response is NOT safe to retry blindly. The action
+    // may have succeeded on Zapier/Homeworks even if this server saw an error.
+    const status=ids.length?"partial":"review_required";
+    const message="Needs manual CRM check: "+String(err?.message||"Unknown integration error").slice(0,330)+
+      " Do not tap submit again until you verify existing HOMEWORKS records.";
+    await updateQuote(q.requestId,{status,message,estimate_ids:ids,customer_id:customerId}).catch(()=>{});
+    return {status:409,body:{status,customerId,estimateIds:ids,message}};
+  }
+}
+async function route(req,res){
+  const origin=originFor(req),providedOrigin=req.headers.origin||"";
+  if(providedOrigin&&!origin)return json(res,403,{error:"Origin not authorized."});
+  if(req.method==="OPTIONS"){
+    res.writeHead(204,{"Access-Control-Allow-Origin":origin,
+      "Access-Control-Allow-Methods":"GET,POST,PUT,OPTIONS",
+      "Access-Control-Allow-Headers":"Authorization,Content-Type,X-Admin-Pin",
+      "Access-Control-Max-Age":"3600","Vary":"Origin"});return res.end();
+  }
+  const url=new URL(req.url,"http://localhost");
+  if(url.pathname==="/health" && req.method==="GET")return json(res,200,{ok:true,service:"mn-lawn-pros-free-zapier"});
+  if(!isConfigured())return json(res,503,{error:"Required private environment variables not configured."},origin);
+  let user;
+  try{user=await authorize(req);}catch(e){return json(res,e.status||500,{error:e.message},origin);}
+  try{
+    if(url.pathname==="/api/catalog" && req.method==="GET")return json(res,200,{catalog:await readCatalog()},origin);
+    if(url.pathname==="/api/catalog" && req.method==="PUT"){
+      if(user!==env.D2D_OWNER_USER_ID || !secureStringEq(req.headers["x-admin-pin"],env.D2D_ADMIN_PIN))
+        return json(res,403,{error:"Owner PIN required."},origin);
+      const catalog=validateCatalog(await readBody(req));
+      await saveCatalog(catalog);return json(res,200,{catalog},origin);
+    }
+    if(url.pathname==="/api/homeworks/status" && req.method==="GET"){
+      try{const sdk=sdkFactory();const meta=await discover(sdk);
+        const ready=env.ZAPIER_LIVE_WRITES==="true";
+        return json(res,200,{authorized:true,operationsReady:true,autoSendConfigured:false,
+          mode:"zapier",liveWrites:ready,operationsReason:ready?"Ready to create CRM drafts; you send them manually.":"Discovery verified. Set ZAPIER_LIVE_WRITES=true after safe testing.",
+          actions:[meta.customerAction.title,meta.estimateAction.title]},origin);
+      }catch(e){return json(res,200,{authorized:false,operationsReady:false,autoSendConfigured:false,
+        mode:"zapier",operationsReason:String(e.message).slice(0,260)},origin);}
+    }
+    if(url.pathname==="/api/homeworks/test" && req.method==="POST"){
+      const sdk=sdkFactory();const meta=await discover(sdk);
+      return json(res,200,{ok:true,mode:"zapier",actions:[meta.customerAction.title,meta.estimateAction.title],
+        message:"Read-only discovery succeeded. No CRM records were created."},origin);
+    }
+    if(url.pathname==="/api/status" && req.method==="GET"){
+      const catalog=await readCatalog();
+      const active=env.ZAPIER_LIVE_WRITES==="true";
+      if(active){try{await discover(sdkFactory());}catch{ return json(res,200,{mode:"demo",catalog,reason:"Zapier connection not ready"},origin);}}
+      return json(res,200,{mode:active?"zapier":"demo",catalog,
+        reason:active?"Draft creation ready. Manual send required.":"Enable live writes after connecting Zapier and testing."},origin);
+    }
+    if(url.pathname==="/api/quotes" && req.method==="POST"){
+      if(env.ZAPIER_LIVE_WRITES!=="true")return json(res,503,{error:"Live estimate creation is disabled. Complete Zapier setup and enable ZAPIER_LIVE_WRITES."},origin);
+      const q=validateQuote(await readBody(req),await readCatalog());
+      const result=await runLiveQuote(q,user);
+      return json(res,result.status,result.body,origin);
+    }
+    const match=/^\/api\/quotes\/([a-f\d-]{36})$/i.exec(url.pathname);
+    if(match && req.method==="GET"){
+      const row=await getQuote(match[1]);
+      if(!row || row.user_id!==user)return json(res,404,{error:"Quote not found."},origin);
+      return json(res,200,publicQuote(row),origin);
+    }
+    return json(res,404,{error:"Not found."},origin);
+  }catch(err){
+    console.error("Quote API error:",String(err?.message||err).slice(0,220));
+    return json(res,err.status||503,{error:String(err.message||"Temporary CRM issue").slice(0,360)},origin);
+  }
+}
+const server=http.createServer((req,res)=>{route(req,res).catch(err=>{
+  console.error("Unhandled quote API error:",String(err?.message||err).slice(0,200));
+  if(!res.headersSent)json(res,500,{error:"Unexpected backend failure."},originFor(req));else res.end();
+});});
+if(env.NODE_ENV!=="test")server.listen(port,env.D2D_HOST||"0.0.0.0",()=>console.log("D2D free Zapier backend listening on "+port));
+export {server,route,secureStringEq};
