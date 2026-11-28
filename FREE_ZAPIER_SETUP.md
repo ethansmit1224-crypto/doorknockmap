@@ -14,7 +14,7 @@ This is a separate, free-tier deployment of the customer/estimate backend. It **
 
 In your EXISTING DoorKnockMap Supabase project (the one already used by your map), open **SQL Editor**, create a new query, paste the COMPLETE contents of [free-api/setup.sql](free-api/setup.sql), and run it once. These tables are *private* and cannot be read by public browser users. Do not change the existing \`doors\` table.
 
-In Supabase **Project Settings > API Keys**, locate your project's secret **service_role** key. The key is sensitive. **Do not paste it into GitHub, this chat, or DoorKnockMap**; you will enter it directly as a private Render environment variable. Supabase's normal publishable key is already part of the public website and is safe to expose.
+In Supabase **Settings > API Keys > Publishable and secret API keys**, reveal/copy the server-only **secret key** beginning `sb_secret_`. If your older project has no secret key yet, create one in that same section. Paste it directly into the private Render environment variable `D2D_SUPABASE_SERVICE_ROLE_KEY` (the original variable name is retained for backwards compatibility, but the backend now also accepts modern `sb_secret_` values). **Never put this key in GitHub, this chat, or DoorKnockMap.** The normal publishable key is already in the browser app and is safe to expose.
 
 ## 2. Connect HOMEWORKS to a free Zapier account (required)
 
