@@ -1,0 +1,85 @@
+# Free HOMEWORKS estimate connection for DoorKnockMap
+
+This is a separate, free-tier deployment of the customer/estimate backend. It **does not** use the paid HOMEWORKS GraphQL API and **does not** send emails or SMS. It creates a customer and then one HOMEWORKS draft estimate per selected service using Zapier's Homeworks actions. You manually send estimates from HOMEWORKS.
+
+## Before setting up
+
+- Your existing DoorKnockMap GitHub Pages and Supabase user login stay as-is.
+- You need a Zapier Free account, your existing HOMEWORKS Growth account, access to your DoorKnockMap Supabase project, and a Render Free account.
+- Zapier's SDK is in open beta. Starting **December 1, 2026**, successful actions count toward your **100-task/month** Zapier Free allowance. A brand-new customer + one estimate normally uses 2 tasks; a saved customer + one estimate normally uses 1. Leaf + snow for a new customer normally uses 3. Failures and extra actions can change usage.
+- Render's free server sleeps after inactivity; the first quote after it sleeps can be slow.
+- No API connection or live writes have yet been activated on your accounts.
+
+## 1. Create the private Supabase tables (required)
+
+In your EXISTING DoorKnockMap Supabase project (the one already used by your map), open **SQL Editor**, create a new query, paste the COMPLETE contents of [free-api/setup.sql](free-api/setup.sql), and run it once. These tables are *private* and cannot be read by public browser users. Do not change the existing \`doors\` table.
+
+In Supabase **Project Settings > API Keys**, locate your project's secret **service_role** key. The key is sensitive. **Do not paste it into GitHub, this chat, or DoorKnockMap**; you will enter it directly as a private Render environment variable. Supabase's normal publishable key is already part of the public website and is safe to expose.
+
+## 2. Connect HOMEWORKS to a free Zapier account (required)
+
+Go to https://zapier.com/app/assets/connections and sign up for Zapier Free, if needed. Click **Add connection**, search for **HOMEWORKS**, and authorize your existing HOMEWORKS account. This is Zapier's app-level connection; it does not require purchasing HOMEWORKS Enterprise API access.
+
+## 3. Create credentials for your private Node service (required)
+
+The secure server needs a **Zapier SDK client ID and secret**. On your Mac, open Terminal. If Node.js is not installed, install current Node.js from https://nodejs.org first. Then run:
+
+    npx -y @zapier/zapier-sdk-cli login
+    npx -y @zapier/zapier-sdk-cli list-connections homeworks
+    npx -y @zapier/zapier-sdk-cli create-client-credentials "MN Lawn Pros D2D"
+
+Follow the Zapier login/authorization prompts in your own browser. Save the resulting client ID and client secret **privately** in a password manager and later in Render Environment (never in GitHub or chat).
+
+Useful optional commands if an action fails or the field mapping changes:
+
+    npx -y @zapier/zapier-sdk-cli list-actions homeworks
+    npx -y @zapier/zapier-sdk-cli list-action-input-fields homeworks write create_customer
+    npx -y @zapier/zapier-sdk-cli list-action-input-fields homeworks write create_estimate
+
+The last two example commands assume Zapier's live catalog uses those keys; always use the exact keys returned by list-actions.
+
+## 4. Create a FREE Render service
+
+Open https://dashboard.render.com/register and sign in with GitHub. Connect the repository \`ethansmit1224-crypto/doorknockmap\`. From the Render Dashboard select **New > Blueprint**, point it to branch \`main\` after the free-backend changes have been merged, and review the repository-root \`render.yaml\`.
+
+**Do not approve any plan that asks you to add a paid disk.** The new \`render.yaml\` uses \`plan: free\`, \`rootDir: free-api\` and NO disk.
+
+When Render asks for private variables, add:
+
+- \`D2D_OWNER_USER_ID\`: sign in to DoorKnockMap, open **Quick Quote > Settings > Copy my login ID** and use that ID.
+- \`D2D_ADMIN_PIN\`: a long random password used only to change prices.
+- \`D2D_SUPABASE_SERVICE_ROLE_KEY\`: the private project key from Supabase.
+- \`ZAPIER_CLIENT_ID\`: the SDK client ID from Step 3.
+- \`ZAPIER_CLIENT_SECRET\`: the SDK client secret from Step 3.
+
+The blueprint already supplies the other public values. The server starts with \`ZAPIER_LIVE_WRITES=false\` for safety.
+
+## 5. Check the backend before allowing writes
+
+When Render says **Live**, open your HTTPS service URL followed by \`/health\`; you should see \`{"ok":true,...}\`.
+
+Go to your published DoorKnockMap map, sign in under Account, open a house's Quick Quote, go to **Settings**, paste the Render HTTPS origin into **Backend HTTPS URL**, and click **Save URL & check**. Click **Test Zapier actions**. This discovery operation does **not** create customers or estimates.
+
+If it fails, check the Zapier HOMEWORKS connection and the client ID/secret in Render. The backend never auto-sends an estimate.
+
+## 6. Turn on *draft creation* only after testing
+
+Once read-only discovery succeeds, in the Render service's Environment settings change:
+
+    ZAPIER_LIVE_WRITES=true
+
+Save and deploy. Open the Quick Quote Settings and verify the badge reports **CRM draft creation active**.
+
+**First test:** Use your own contact details or a designated test homeowner (with consent), a single $220 leaf cleanup or one snow tier, and confirm the customer's exact name, property, quoted price, tax, and estimate appears in HOMEWORKS. Verify it remains **unsent**, then manually use HOMEWORKS to send it. Do not trust a successful server response as proof of customer delivery.
+
+For 2-car, 3-car and 4+-car snow packages, the total price includes taxes; the integration sets Zapier's line-item tax percent to 0 and asks you to verify HOMEWORKS did not add taxes automatically.
+
+## Important limitations
+
+- An existing HOMEWORKS customer created before this integration might be duplicated: the first version deduplicates customers **created by this app**, by hashed phone/email within Supabase. Test using a contact NOT already in HOMEWORKS. We can add the Zapier Find Customer action if your linked account exposes a reliable email lookup.
+- One HOMEWORKS estimate action supports **one line item**. Leaf + snow produces TWO separate draft estimates.
+- No SMS or email is sent automatically. Manual send in HOMEWORKS is part of the expected workflow.
+- If a Zapier action times out or the response doesn't include a confirmed HOMEWORKS ID, the server flags **review_required** or **partial**. Inspect HOMEWORKS before trying again. It intentionally does not auto-retry uncertain writes.
+- Render Free may sleep and have usage limits. If accounts hit free quotas, new requests may stop; no paid tier is selected automatically.
+- SDK is beta, so the exact input fields can change. The backend discovers action keys and fields at runtime rather than hardcoding them, and it fails safely if the schema changes.
+- The server's state survives restarts in your existing Supabase project. The old paid backend under \`api/\` is unused; it has not been deleted.
