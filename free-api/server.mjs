@@ -58,15 +58,15 @@ async function updateQuote(requestId,changes){
   await db("d2d_quote_state",{method:"PATCH",query:"request_id=eq."+encodeURIComponent(requestId),
     data:{...changes,updated_at:new Date().toISOString()},prefer:"return=minimal"});
 }
+const stable = value => JSON.stringify(value, (_,v) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b))) : v);
 async function claimQuote(q,userId){
-  const normalized=JSON.stringify(q);
   const inserted=await db("d2d_quote_state",{method:"POST",query:"on_conflict=request_id",
     data:{request_id:q.requestId,user_id:userId,request_payload:q,status:"processing",estimate_ids:[]},
     prefer:"resolution=ignore-duplicates,return=representation"});
   if(inserted.length)return {isNew:true,record:inserted[0]};
   const existing=await getQuote(q.requestId);
   if(!existing)throw Error("Quote state unavailable after duplicate submission.");
-  if(existing.user_id!==userId || JSON.stringify(existing.request_payload)!==normalized)throw Object.assign(new Error("Request ID already exists with different details."),{status:409});
+  if(existing.user_id!==userId || stable(existing.request_payload)!==stable(q))throw Object.assign(new Error("Request ID already exists with different details."),{status:409});
   return {isNew:false,record:existing};
 }
 function publicQuote(row){
