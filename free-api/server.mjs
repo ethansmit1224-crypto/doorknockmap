@@ -17,7 +17,7 @@ const secureStringEq=(a,b)=>{
 function isConfigured(){
   return Boolean(env.D2D_OWNER_USER_ID && env.D2D_ADMIN_PIN &&
     env.D2D_SUPABASE_URL && env.D2D_SUPABASE_PUBLISHABLE_KEY &&
-    env.D2D_SUPABASE_SERVICE_ROLE_KEY && env.ZAPIER_CLIENT_ID && env.ZAPIER_CLIENT_SECRET);
+    (env.D2D_SUPABASE_SECRET_KEY || env.D2D_SUPABASE_SERVICE_ROLE_KEY) && env.ZAPIER_CLIENT_ID && env.ZAPIER_CLIENT_SECRET);
 }
 function fetchSafe(url,options,timeout=12000){
   return fetch(url,{...options,signal:AbortSignal.timeout(timeout)});
@@ -33,9 +33,14 @@ function supabaseRest(table,query=""){
   return base+"/rest/v1/"+table+(query?"?"+query:"");
 }
 async function db(table,{method="GET",query="",data,prefer}={}){
+  const secretKey=env.D2D_SUPABASE_SECRET_KEY || env.D2D_SUPABASE_SERVICE_ROLE_KEY;
+  const isNewSecret=secretKey.startsWith("sb_secret_");
+  // New Supabase secret keys are API keys, not JWTs. Only legacy service_role
+  // JWT keys belong in Authorization: Bearer.
   const result=await fetchSafe(supabaseRest(table,query),{
     method,
-    headers:{"apikey":env.D2D_SUPABASE_SERVICE_ROLE_KEY,"Authorization":"Bearer "+env.D2D_SUPABASE_SERVICE_ROLE_KEY,
+    headers:{"apikey":secretKey,
+      ...(!isNewSecret?{"Authorization":"Bearer "+secretKey}:{}),
       "Content-Type":"application/json",...(prefer?{"Prefer":prefer}:{})},
     ...(data!==undefined?{body:JSON.stringify(data)}:{})
   });
