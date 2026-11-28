@@ -28,7 +28,7 @@ const money = (n) => Math.round(Number(n) * 100) / 100;
 const fail = (message) => { throw Object.assign(new Error(message), {status: 400}); };
 export function validateCatalog(next) {
   if (!next || !next.leaf || !next.snow || !next.rules) fail("Invalid catalog.");
-  if (JSON.stringify(next.rules) !== JSON.stringify(DEFAULT_CATALOG.rules)) fail("Pricing safety rules cannot be changed.");
+  for (const [key,value] of Object.entries(DEFAULT_CATALOG.rules)) if (next.rules[key] !== value) fail("Pricing safety rules cannot be changed.");
   for (const type of ["leaf", "snow"]) {
     const expected = DEFAULT_CATALOG[type].options;
     const received = next[type]?.options;
