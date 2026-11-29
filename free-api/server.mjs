@@ -2,7 +2,7 @@
 import http from "node:http";
 import { timingSafeEqual, createHash } from "node:crypto";
 import { DEFAULT_CATALOG, validateCatalog, validateQuote } from "./catalog.mjs";
-import { sdkFactory, discover, createCustomer, createEstimate, makeEstimateInputs, assertEstimateFieldMapping } from "./zapier.mjs";
+import { sdkFactory, discover, createCustomer, createEstimate, makeCustomerInputs, makeEstimateInputs, assertEstimateFieldMapping } from "./zapier.mjs";
 const env=process.env;
 const port=Number(env.PORT||3000);
 const json=(res,status,data,origin="")=>{res.writeHead(status,{
@@ -131,20 +131,26 @@ async function runLiveQuote(q,userId){
   const sdk=sdkFactory(),connection=await discover(sdk);
   // Fail closed before creating a customer if an estimate's item/rate inputs
   // cannot be prepared. This sends nothing to Zapier or HOMEWORKS.
+  makeCustomerInputs(connection.customerFields,q);
   for(const item of q.items)makeEstimateInputs(connection.estimateFields,q,item,"PREFLIGHT_ONLY");
   const {isNew,record}=await claimQuote(q,userId);
   if(!isNew)return {status:record.status==="created"?200:409,body:publicQuote(record)};
-  let customerId=null,ids=[];
+  let customerId=null,ids=[],stage="find-existing-customer";
   try{
     customerId=await existingCustomer(q);
-    if(!customerId)customerId=await createCustomer(sdk,connection,q);
+    if(!customerId){stage="create-customer";customerId=await createCustomer(sdk,connection,q);}
+    stage="save-customer-id";
     await updateQuote(q.requestId,{customer_id:customerId});
+    stage="index-customer";
     await rememberCustomer(q,customerId);
     for(let i=0;i<q.items.length;i++){
+      stage="create-estimate-"+(i+1);
       const id=await createEstimate(sdk,connection,q,q.items[i],customerId,i);
       ids.push(id);
+      stage="save-estimate-id-"+(i+1);
       await updateQuote(q.requestId,{estimate_ids:ids});
     }
+    stage="mark-created";
     const message="Zapier reported "+ids.length+" draft estimate"+(ids.length===1?"":"s")+" created. Nothing sent. Open HOMEWORKS and verify EACH line item, quantity and rate before sending; the integration cannot yet independently verify the saved estimate contents.";
     await updateQuote(q.requestId,{status:"created",estimate_ids:ids,message});
     return {status:200,body:{status:"created",customerId,estimateIds:ids,message}};
@@ -152,8 +158,15 @@ async function runLiveQuote(q,userId){
     // A timeout or partial response is NOT safe to retry blindly. The action
     // may have succeeded on Zapier/Homeworks even if this server saw an error.
     const status=ids.length?"partial":"review_required";
-    const message="Needs manual CRM check: "+String(err?.message||"Unknown integration error").slice(0,330)+
-      " Do not tap submit again until you verify existing HOMEWORKS records.";
+    // Stage names identify the failed operation without disclosing customer
+    // payloads, CRM credentials, or full Zapier request/response bodies.
+    const rawMessage=String(err?.message||"Unknown integration error");
+    const secretValues=[env.ZAPIER_CLIENT_ID,env.ZAPIER_CLIENT_SECRET,
+      env.D2D_SUPABASE_SECRET_KEY,env.D2D_SUPABASE_SERVICE_ROLE_KEY,
+      env.D2D_ADMIN_PIN].filter(x=>typeof x==="string"&&x.length>7);
+    const safeDetail=secretValues.reduce((msg,v)=>msg.split(v).join("[REDACTED]"),rawMessage).slice(0,260);
+    const message="Needs HOMEWORKS review at "+stage+": "+safeDetail+
+      ". Do not resubmit until you check for existing HOMEWORKS records.";
     await updateQuote(q.requestId,{status,message,estimate_ids:ids,customer_id:customerId}).catch(()=>{});
     return {status:409,body:{status,customerId,estimateIds:ids,message}};
   }
@@ -191,11 +204,17 @@ async function route(req,res){
     }
     if(url.pathname==="/api/homeworks/test" && req.method==="POST"){
       const sdk=sdkFactory();const meta=await discover(sdk);
+      // Validate that all currently required Create Customer fields can be
+      // populated without writing a single customer record.
+      makeCustomerInputs(meta.customerFields,{
+        customer:{firstName:"Demo",lastName:"DryRun",email:"test@example.invalid",phone:"7635550100"},
+        property:{address:"123 Example Street",city:"Example",zip:"55398"}
+      });
       const mapped=assertEstimateFieldMapping(meta.estimateFields);
       return json(res,200,{ok:true,mode:"zapier",actions:[meta.customerAction.title,meta.estimateAction.title],
         lineItemsMapped:Boolean(mapped.item && mapped.quantity && mapped.rate && mapped.customer),
         customerVisibleNotesUsed:false,
-        message:"Read-only test passed: separate Customer, Item Name, Item Quantity and Item Rate fields are available. Estimate Notes will be left empty. No CRM records were created."},origin);
+        message:"Read-only test passed: customer required fields and separate estimate Item Name, Quantity and Rate fields were validated. Estimate Notes will stay empty. No CRM records were created."},origin);
     }
     if(url.pathname==="/api/status" && req.method==="GET"){
       const catalog=await readCatalog();
