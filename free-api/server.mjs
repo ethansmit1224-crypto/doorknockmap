@@ -25,6 +25,13 @@ function missingRequiredEnvironmentKeys(){
   return missing;
 }
 function isConfigured(){return missingRequiredEnvironmentKeys().length===0;}
+// Extra safety lock: even if someone accidentally leaves ZAPIER_LIVE_WRITES=true,
+// customer and estimate creation stays disabled until the owner deliberately
+// sets a second Environment setting in Render. This approval value is a safety
+// confirmation, not a password or a substitute for Supabase authentication.
+function crmWritesEnabled(){
+  return env.ZAPIER_LIVE_WRITES==="true" && env.D2D_MANUAL_WRITE_APPROVAL==="approved";
+}
 function fetchSafe(url,options,timeout=12000){
   return fetch(url,{...options,signal:AbortSignal.timeout(timeout)});
 }
@@ -161,7 +168,7 @@ async function route(req,res){
       "Access-Control-Max-Age":"3600","Vary":"Origin"});return res.end();
   }
   const url=new URL(req.url,"http://localhost");
-  if(url.pathname==="/health" && req.method==="GET")return json(res,200,{ok:true,service:"mn-lawn-pros-free-zapier",estimateMapping:"separate-line-items-no-notes-v2"});
+  if(url.pathname==="/health" && req.method==="GET")return json(res,200,{ok:true,service:"mn-lawn-pros-free-zapier",estimateMapping:"separate-line-items-no-notes-v2",writeLock:"two-switch-owner-approval-v3"});
   if(!isConfigured())return json(res,503,{error:"Required private environment variables not configured."},origin);
   let user;
   try{user=await authorize(req);}catch(e){return json(res,e.status||500,{error:e.message},origin);}
@@ -175,9 +182,9 @@ async function route(req,res){
     }
     if(url.pathname==="/api/homeworks/status" && req.method==="GET"){
       try{const sdk=sdkFactory();const meta=await discover(sdk);
-        const ready=env.ZAPIER_LIVE_WRITES==="true";
+        const ready=crmWritesEnabled();
         return json(res,200,{authorized:true,operationsReady:true,autoSendConfigured:false,
-          mode:"zapier",liveWrites:ready,operationsReason:ready?"Zapier item-name, quantity and rate inputs verified. Review the resulting draft in HOMEWORKS before sending.":"Read-only line-item mapping verified. Set ZAPIER_LIVE_WRITES=true only after safe testing.",
+          mode:"zapier",liveWrites:ready,writeLockActive:!ready,operationsReason:ready?"Live CRM draft creation approved. Review every line item in HOMEWORKS before sending.":"CRM creation is safety-locked. Requires BOTH ZAPIER_LIVE_WRITES=true and D2D_MANUAL_WRITE_APPROVAL=approved in Render. Read-only testing remains available.",
           actions:[meta.customerAction.title,meta.estimateAction.title]},origin);
       }catch(e){return json(res,200,{authorized:false,operationsReady:false,autoSendConfigured:false,
         mode:"zapier",operationsReason:String(e.message).slice(0,260)},origin);}
@@ -192,13 +199,13 @@ async function route(req,res){
     }
     if(url.pathname==="/api/status" && req.method==="GET"){
       const catalog=await readCatalog();
-      const active=env.ZAPIER_LIVE_WRITES==="true";
+      const active=crmWritesEnabled();
       if(active){try{await discover(sdkFactory());}catch{ return json(res,200,{mode:"demo",catalog,reason:"Zapier connection not ready"},origin);}}
       return json(res,200,{mode:active?"zapier":"demo",catalog,
-        reason:active?"Draft creation ready. Manual send required.":"Enable live writes after connecting Zapier and testing."},origin);
+        reason:active?"Draft creation ready. Manual send required.":"CRM creation is safety-locked pending deliberate two-setting owner approval."},origin);
     }
     if(url.pathname==="/api/quotes" && req.method==="POST"){
-      if(env.ZAPIER_LIVE_WRITES!=="true")return json(res,503,{error:"Live estimate creation is disabled. Complete Zapier setup and enable ZAPIER_LIVE_WRITES."},origin);
+      if(!crmWritesEnabled())return json(res,503,{error:"CRM draft creation is safety-locked. Requires owner approval in BOTH Render environment settings: ZAPIER_LIVE_WRITES=true and D2D_MANUAL_WRITE_APPROVAL=approved."},origin);
       const q=validateQuote(await readBody(req),await readCatalog());
       const result=await runLiveQuote(q,user);
       return json(res,result.status,result.body,origin);
