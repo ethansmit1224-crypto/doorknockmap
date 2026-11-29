@@ -62,11 +62,14 @@ Go to your published DoorKnockMap map, sign in under Account, open a house's Qui
 
 If it fails, check the Zapier HOMEWORKS connection and the client ID/secret in Render. The backend never auto-sends an estimate.
 
+**Safety-lock note:** Until both values above are explicitly enabled in Render, the CRM **cannot create customer or estimate records**, even if one flag was accidentally left on. Keep `D2D_MANUAL_WRITE_APPROVAL=locked` when you stop working. You must manually review the next draft before sending it.
+
 ## 6. Turn on *draft creation* only after testing
 
 Once read-only discovery succeeds, in the Render service's Environment settings change:
 
     ZAPIER_LIVE_WRITES=true
+    D2D_MANUAL_WRITE_APPROVAL=approved
 
 Save and deploy. Open the Quick Quote Settings and verify the badge reports **CRM draft creation active**.
 
