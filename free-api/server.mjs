@@ -2,7 +2,7 @@
 import http from "node:http";
 import { timingSafeEqual, createHash } from "node:crypto";
 import { DEFAULT_CATALOG, validateCatalog, validateQuote } from "./catalog.mjs";
-import { sdkFactory, discover, createCustomer, createEstimate } from "./zapier.mjs";
+import { sdkFactory, discover, createCustomer, createEstimate, makeEstimateInputs, assertEstimateFieldMapping } from "./zapier.mjs";
 const env=process.env;
 const port=Number(env.PORT||3000);
 const json=(res,status,data,origin="")=>{res.writeHead(status,{
@@ -122,6 +122,9 @@ async function authorize(req){
 async function runLiveQuote(q,userId){
   // Ensure the SDK connection and action-field schemas work BEFORE writing quote state.
   const sdk=sdkFactory(),connection=await discover(sdk);
+  // Fail closed before creating a customer if an estimate's item/rate inputs
+  // cannot be prepared. This sends nothing to Zapier or HOMEWORKS.
+  for(const item of q.items)makeEstimateInputs(connection.estimateFields,q,item,"PREFLIGHT_ONLY");
   const {isNew,record}=await claimQuote(q,userId);
   if(!isNew)return {status:record.status==="created"?200:409,body:publicQuote(record)};
   let customerId=null,ids=[];
@@ -135,7 +138,7 @@ async function runLiveQuote(q,userId){
       ids.push(id);
       await updateQuote(q.requestId,{estimate_ids:ids});
     }
-    const message="Created "+ids.length+" estimate"+(ids.length===1?"":"s")+" in HOMEWORKS. Not sent — open HOMEWORKS to review and send.";
+    const message="Zapier reported "+ids.length+" draft estimate"+(ids.length===1?"":"s")+" created. Nothing sent. Open HOMEWORKS and verify EACH line item, quantity and rate before sending; the integration cannot yet independently verify the saved estimate contents.";
     await updateQuote(q.requestId,{status:"created",estimate_ids:ids,message});
     return {status:200,body:{status:"created",customerId,estimateIds:ids,message}};
   }catch(err){
@@ -174,15 +177,18 @@ async function route(req,res){
       try{const sdk=sdkFactory();const meta=await discover(sdk);
         const ready=env.ZAPIER_LIVE_WRITES==="true";
         return json(res,200,{authorized:true,operationsReady:true,autoSendConfigured:false,
-          mode:"zapier",liveWrites:ready,operationsReason:ready?"Ready to create CRM drafts; you send them manually.":"Discovery verified. Set ZAPIER_LIVE_WRITES=true after safe testing.",
+          mode:"zapier",liveWrites:ready,operationsReason:ready?"Zapier item-name, quantity and rate inputs verified. Review the resulting draft in HOMEWORKS before sending.":"Read-only line-item mapping verified. Set ZAPIER_LIVE_WRITES=true only after safe testing.",
           actions:[meta.customerAction.title,meta.estimateAction.title]},origin);
       }catch(e){return json(res,200,{authorized:false,operationsReady:false,autoSendConfigured:false,
         mode:"zapier",operationsReason:String(e.message).slice(0,260)},origin);}
     }
     if(url.pathname==="/api/homeworks/test" && req.method==="POST"){
       const sdk=sdkFactory();const meta=await discover(sdk);
+      const mapped=assertEstimateFieldMapping(meta.estimateFields);
       return json(res,200,{ok:true,mode:"zapier",actions:[meta.customerAction.title,meta.estimateAction.title],
-        message:"Read-only discovery succeeded. No CRM records were created."},origin);
+        lineItemsMapped:Boolean(mapped.item && mapped.quantity && mapped.rate && mapped.customer),
+        customerVisibleNotesUsed:false,
+        message:"Read-only test passed: separate Customer, Item Name, Item Quantity and Item Rate fields are available. Estimate Notes will be left empty. No CRM records were created."},origin);
     }
     if(url.pathname==="/api/status" && req.method==="GET"){
       const catalog=await readCatalog();
