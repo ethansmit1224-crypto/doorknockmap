@@ -14,11 +14,17 @@ const secureStringEq=(a,b)=>{
   const ah=createHash("sha256").update(String(a)).digest(),bh=createHash("sha256").update(String(b)).digest();
   return timingSafeEqual(ah,bh)&&Boolean(a)&&Boolean(b);
 };
-function isConfigured(){
-  return Boolean(env.D2D_OWNER_USER_ID && env.D2D_ADMIN_PIN &&
-    env.D2D_SUPABASE_URL && env.D2D_SUPABASE_PUBLISHABLE_KEY &&
-    (env.D2D_SUPABASE_SECRET_KEY || env.D2D_SUPABASE_SERVICE_ROLE_KEY) && env.ZAPIER_CLIENT_ID && env.ZAPIER_CLIENT_SECRET);
+// Do not log or return actual secrets. Render's *private* Logs page can
+// list missing key NAMES to help the owner safely finish configuration.
+function missingRequiredEnvironmentKeys(){
+  const required=["D2D_OWNER_USER_ID","D2D_ADMIN_PIN","D2D_SUPABASE_URL",
+    "D2D_SUPABASE_PUBLISHABLE_KEY","ZAPIER_CLIENT_ID","ZAPIER_CLIENT_SECRET"];
+  const missing=required.filter(key=>!String(env[key]??"").trim());
+  if(!String(env.D2D_SUPABASE_SECRET_KEY || env.D2D_SUPABASE_SERVICE_ROLE_KEY || "").trim())
+    missing.push("D2D_SUPABASE_SERVICE_ROLE_KEY (or D2D_SUPABASE_SECRET_KEY)");
+  return missing;
 }
+function isConfigured(){return missingRequiredEnvironmentKeys().length===0;}
 function fetchSafe(url,options,timeout=12000){
   return fetch(url,{...options,signal:AbortSignal.timeout(timeout)});
 }
@@ -207,5 +213,10 @@ const server=http.createServer((req,res)=>{route(req,res).catch(err=>{
   console.error("Unhandled quote API error:",String(err?.message||err).slice(0,200));
   if(!res.headersSent)json(res,500,{error:"Unexpected backend failure."},originFor(req));else res.end();
 });});
-if(env.NODE_ENV!=="test")server.listen(port,env.D2D_HOST||"0.0.0.0",()=>console.log("D2D free Zapier backend listening on "+port));
+if(env.NODE_ENV!=="test")server.listen(port,env.D2D_HOST||"0.0.0.0",()=>{
+  console.log("D2D free Zapier backend listening on "+port);
+  const missing=missingRequiredEnvironmentKeys();
+  if(missing.length)console.error("D2D SETUP: Missing environment variable NAMES only: "+missing.join(", "));
+  else console.log("D2D SETUP: All required environment variable names are populated (not yet verifying key validity).");
+});
 export {server,route,secureStringEq};
