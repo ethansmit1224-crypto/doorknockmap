@@ -35,3 +35,5 @@ services:
         value: homeworks
       - key: ZAPIER_LIVE_WRITES
         value: "false"
+      - key: D2D_MANUAL_WRITE_APPROVAL
+        value: locked
