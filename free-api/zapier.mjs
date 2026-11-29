@@ -58,17 +58,62 @@ export function makeCustomerInputs(fields, q) {
   for(const f of flat(fields))if(f.is_required && (out[f.key]===undefined || out[f.key]===""))throw Error("HOMEWORKS Create Customer requires unmapped field: "+f.title);
   return out;
 }
-export function makeEstimateInputs(fields, q, item, customerId) {
+/**
+ * Verify HOMEWORKS' live Zapier Create Estimate action has separately addressable
+ * customer + line-item fields. Never use the customer-visible "Estimate Notes"
+ * field as a fallback for missing item fields.
+ *
+ * This checks SDK input metadata only: it cannot establish that HOMEWORKS
+ * persisted the expected line item. The first actual draft still needs review.
+ */
+export function assertEstimateFieldMapping(fields){
   const map=fieldMap(fields,estimateNames);
-  ensure(map.customer && map.item && map.quantity && map.rate, "HOMEWORKS estimate action fields changed; inspect live schema.");
-  const note=[item.notes, "Property: "+q.property.address+", "+q.property.city+", MN "+q.property.zip,
-    "Rep: "+(q.sales.rep||"MN Lawn Pros"), q.sales.notes?"Property notes: "+q.sales.notes:"",
-    item.requestedDate?"Requested service date: "+item.requestedDate:"",
-    item.taxIncluded?"Seasonal snow rate is tax-inclusive. Confirm HOMEWORKS does NOT add tax.":"",
-    "Created by DoorKnockMap; manually review and send in HOMEWORKS."].filter(Boolean).join("\n");
-  const entries={customer:customerId,item:item.title,quantity:1,rate:item.amount,tax:0,description:item.description,notes:note,date:new Date().toISOString().slice(0,10)};
-  const out={};for(const [name,value] of Object.entries(entries))if(map[name])out[map[name]]=value;
-  for(const f of flat(fields))if(f.is_required && (out[f.key]===undefined || out[f.key]===""))throw Error("HOMEWORKS Create Estimate requires unmapped field: "+f.title);
+  for(const semantic of ["customer","item","quantity","rate"]){
+    ensure(typeof map[semantic]==="string" && map[semantic].length>0,
+      "HOMEWORKS Create Estimate is missing the separate "+semantic+" field. Refusing to create a notes-only estimate.");
+  }
+  const lineKeys=["customer","item","quantity","rate"].map(k=>map[k]);
+  ensure(new Set(lineKeys).size===lineKeys.length,
+    "HOMEWORKS line-item fields overlap. Refusing to create a possibly incorrect estimate.");
+  ensure(!map.notes || !lineKeys.includes(map.notes),
+    "HOMEWORKS notes field overlaps a line-item field. Refusing estimate creation.");
+  return map;
+}
+export function makeEstimateInputs(fields, q, item, customerId) {
+  const map=assertEstimateFieldMapping(fields);
+  ensure(String(customerId||"").trim().length>0,"Customer ID missing; cannot prepare estimate.");
+  ensure(typeof item.title==="string" && item.title.trim().length>0,
+    "Service item name missing; cannot prepare estimate.");
+  const rate=Number(item.amount);
+  ensure(Number.isFinite(rate) && rate>0 && Math.round(rate*100)===rate*100,
+    "Invalid line-item rate; estimate not created.");
+  const entries={
+    customer: String(customerId).trim(),
+    item: item.title.trim(),
+    quantity: 1,
+    rate,
+    tax: 0,
+    description: item.description || "",
+    date: new Date().toISOString().slice(0,10)
+  };
+  const out={};
+  for(const [name,value] of Object.entries(entries)){
+    if(map[name] && value!==undefined && value!==null && value!=="")out[map[name]]=value;
+  }
+  // Crucial: Zapier's Estimate Notes field is visible to the customer. Property
+  // access notes, sales rep, operational instructions and pricing do NOT belong
+  // there. Customer/property details remain in their own CRM records or the
+  // private quote ledger. Never set notes in the action request.
+  ensure(!map.notes || !Object.prototype.hasOwnProperty.call(out,map.notes),
+    "Internal notes accidentally mapped into customer-visible estimate notes.");
+  for(const f of flat(fields)){
+    if(f.is_required && (out[f.key]===undefined || out[f.key]==="")){
+      throw Error("HOMEWORKS Create Estimate requires unmapped field: "+f.title+". Refusing notes-only fallback.");
+    }
+  }
+  ensure(out[map.item]===item.title.trim() && out[map.quantity]===1 &&
+    out[map.rate]===rate && out[map.customer]===String(customerId).trim(),
+    "Prepared estimate line item failed validation.");
   return out;
 }
 export function sdkFactory(env=process.env){
@@ -89,6 +134,7 @@ export async function discover(sdk,env=process.env){
     sdk.listActionInputFields({app,actionType:"write",action:estimateAction.key,connection:connection.id,maxItems:100})
   ]);
   ensure(flat(customerFields).length>0 && flat(estimateFields).length>0,"HOMEWORKS Zapier input fields could not be read.");
+  assertEstimateFieldMapping(estimateFields); // Fail closed before any CRM write if there is no usable item/rate mapping.
   cached={app,connection:connection.id,customerAction,estimateAction,customerFields,estimateFields};
   cacheUntil=now+5*60*1000;
   return cached;
