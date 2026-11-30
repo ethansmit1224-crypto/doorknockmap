@@ -211,6 +211,69 @@ async function route(req,res){
       }catch(e){return json(res,200,{authorized:false,operationsReady:false,autoSendConfigured:false,
         mode:"zapier",operationsReason:String(e.message).slice(0,260)},origin);}
     }
+    if(url.pathname==="/api/homeworks/diagnostics" && req.method==="GET"){
+      // OWNER-ONLY and READ-ONLY. Diagnose Zapier field hierarchy after
+      // HOMEWORKS created empty estimates with response parsing errors.
+      // No SDK runAction, no CRM writes, no CRM record fetches.
+      if(user!==env.D2D_OWNER_USER_ID)return json(res,403,{error:"Owner only."},origin);
+      const sdk=sdkFactory(),meta=await discover(sdk);
+      const inputFields=[];
+      function inspect(fields,parents=[]){
+        for(const f of Array.isArray(fields)?fields:[]){
+          if(inputFields.length>=50)return;
+          const entry={key:String(f.key||"").slice(0,100),title:String(f.title||"").slice(0,100),
+            type:String(f.type||"").slice(0,40),parentFields:parents,
+            required:Boolean(f.is_required),valueType:String(f.input_type||f.field_type||"").slice(0,40),
+            hasChildren:Array.isArray(f.fields)&&f.fields.length>0};
+          inputFields.push(entry);
+          if(Array.isArray(f.fields)&&f.fields.length){
+            inspect(f.fields,[...parents,entry.key||entry.title]);
+          }
+        }
+      }
+      inspect(meta.estimateFields);
+      const sample={
+        customer:{firstName:"Sample",lastName:"ReadOnly",email:"sample@example.invalid",phone:"7635550100"},
+        property:{address:"123 Sample Road",city:"Example",zip:"55398"},
+        sales:{rep:"Sample"}
+      };
+      const syntheticInputs=makeEstimateInputs(meta.estimateFields,sample,{
+        title:"Final leaf cleanup",amount:220,description:"Remove and haul away leaves."
+      },"SAMPLE-CUSTOMER-ID");
+      let schemaSummary={available:false,note:"Schema method not available in connected SDK."};
+      try{
+        if(typeof sdk.getActionInputFieldsSchema==="function"){
+          const response=await sdk.getActionInputFieldsSchema({
+            app:meta.app,actionType:"write",action:meta.estimateAction.key,
+            connection:meta.connection
+          });
+          const raw=response?.data??response;
+          const obj=raw?.schema||raw?.input_schema||raw?.json_schema||raw;
+          const props=obj?.properties||obj?.inputs?.properties||{};
+          schemaSummary={
+            available:true,rootType:String(obj?.type||"").slice(0,50),
+            topLevelKeys:Object.keys(props).slice(0,45),
+            topLevelTypes:Object.fromEntries(Object.entries(props).slice(0,45).map(([k,v])=>[k,{
+              type:String(v?.type||"").slice(0,30),
+              nestedKeys:Object.keys(v?.properties||{}).slice(0,20)
+            }])),
+            requiredKeys:Array.isArray(obj?.required)?obj.required.slice(0,40):[],
+            possibleNestedMismatch:Object.keys(syntheticInputs).filter(k=>!Object.hasOwn(props,k)).slice(0,20)
+          };
+        }
+      }catch(e){
+        schemaSummary={available:false,note:"Schema metadata lookup failed; input fields are still inspected. "+
+          String(e?.code||e?.name||"").slice(0,70)};
+      }
+      return json(res,200,{
+        safe:true,readOnly:true,estimateCreationPaused:HOMEWORKS_ESTIMATE_CREATION_PAUSED,
+        actionKey:String(meta.estimateAction.key||"").slice(0,100),
+        fields:inputFields,syntheticInputs,
+        notesPresent:false,
+        schemaSummary,
+        warning:"Synthetic example only. No CRM actions were run, and the existing estimate drafts were not touched."
+      },origin);
+    }
     if(url.pathname==="/api/homeworks/test" && req.method==="POST"){
       const sdk=sdkFactory();const meta=await discover(sdk);
       // Validate that all currently required Create Customer fields can be
