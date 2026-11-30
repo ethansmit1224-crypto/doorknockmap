@@ -1,5 +1,22 @@
 > **NOVEMBER 29, 2026 — ACTUAL BLANK-ESTIMATE ROOT CAUSE FOUND; LIVE WRITES STILL PAUSED:** The connected HOMEWORKS Zapier Create Estimate JSON schema requires `line_item_group` as a **top-level array of objects**. Previous code incorrectly flattened `item_name`, `item_quantity` and `item_rate` into top-level fields. HOMEWORKS created real **blank** estimates, then Zapier reported `Response needs to be JSON, form-urlencoded or parsed in middleware`. We fixed the request shape to `{customer: "10001", line_item_group: [{item_name: "Final leaf cleanup", item_quantity: 1, item_rate: 220, ...}]}` using the live field keys and validated the shape against the SDK JSON schema. We also deleted obsolete code that used customer-visible estimate notes. **This is verified with synthetic tests, not with a new live HOMEWORKS write.** The response-parser error may be a separate HOMEWORKS integration defect. The backend intentionally keeps `estimateCreationPaused=true` so no new estimates can be created accidentally. Use read-only diagnostics until one controlled test is agreed. Also keep `ZAPIER_LIVE_WRITES=false` and `D2D_MANUAL_WRITE_APPROVAL=locked`. Review/remove old unsent duplicates directly inside HOMEWORKS.
 
+## Controlled final verification (one attempt only)
+
+**Status:** The HOMEWORKS Create Estimate action's required `line_item_group` array is now mapped correctly and passed the read-only action test. The separate Zapier response-parsing problem could persist even if the draft is populated.
+
+The **normal** `POST /api/quotes` route remains hard-paused. For exactly ONE test estimate:
+1. In Render, deliberately set `ZAPIER_LIVE_WRITES=true` and `D2D_MANUAL_WRITE_APPROVAL=approved` and deploy. This arms only the special `POST /api/homeworks/one-time-test` endpoint, not normal production quoting.
+2. In DoorKnockMap Quick Quote, sign in as the owner. You should see **One-time CRM test armed**.
+3. Use the **same phone/email** as the existing test customer, with the standalone **Final leaf cleanup** preset priced **$220**. No snow, custom prices, or same-street add-on. Mark homeowner estimate contact consent as appropriate.
+4. Review Estimate and enter your existing **owner PIN** in the confirmation modal. Click **Attempt ONE test estimate** **once**.
+5. The backend checks owner auth/PIN, fixed $220 payload, an existing customer indexed in private Supabase, and one globally reserved UUID (database unique PK). It **never calls Create Customer**, sends no estimate, and it cannot call the Zapier Create Estimate action a second time through this endpoint, even if the action succeeds in HOMEWORKS but Zapier returns a parse error.
+6. Inspect the newest estimate on that existing customer in HOMEWORKS: **Final leaf cleanup**, quantity 1, rate **$220**, total correct, no visible internal notes, and **not sent**. Do not retry, even if the app says `review_required`.
+7. Return Render switches to `ZAPIER_LIVE_WRITES=false` and `D2D_MANUAL_WRITE_APPROVAL=locked` and save/deploy. Keep production paused until the confirmed result has been reviewed.
+
+**No automatic sends:** The backend invokes only Create Estimate; existing HOMEWORKS automations could still react to a new estimate. Keep the test record under your own contact details and review any automatic notifications.
+
+--- 
+
 # Free HOMEWORKS estimate connection for DoorKnockMap
 
 This is a separate, free-tier deployment of the customer/estimate backend. It **does not** use the paid HOMEWORKS GraphQL API and **does not** send emails or SMS. It creates a customer and then one HOMEWORKS draft estimate per selected service using Zapier's Homeworks actions. You manually send estimates from HOMEWORKS.

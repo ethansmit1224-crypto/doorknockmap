@@ -2,6 +2,7 @@
 import http from "node:http";
 import { timingSafeEqual, createHash } from "node:crypto";
 import { DEFAULT_CATALOG, validateCatalog, validateQuote } from "./catalog.mjs";
+import { ONE_TIME_TEST_REQUEST_ID, validateOneTimeTestQuote } from "./one-time-test.mjs";
 import { sdkFactory, discover, createCustomer, createEstimate, makeCustomerInputs, makeEstimateInputs, assertEstimateSchema } from "./zapier.mjs";
 const env=process.env;
 const port=Number(env.PORT||3000);
@@ -34,9 +35,11 @@ function isConfigured(){return missingRequiredEnvironmentKeys().length===0;}
 // create one more draft each time a user retried. Fail closed until the
 // integration response is fixed and a real end-to-end draft is verified.
 const HOMEWORKS_ESTIMATE_CREATION_PAUSED = true;
+function ownerArmedSingleTest(){
+  return env.ZAPIER_LIVE_WRITES==="true" && env.D2D_MANUAL_WRITE_APPROVAL==="approved";
+}
 function crmWritesEnabled(){
-  return !HOMEWORKS_ESTIMATE_CREATION_PAUSED &&
-    env.ZAPIER_LIVE_WRITES==="true" && env.D2D_MANUAL_WRITE_APPROVAL==="approved";
+  return !HOMEWORKS_ESTIMATE_CREATION_PAUSED && ownerArmedSingleTest();
 }
 function fetchSafe(url,options,timeout=12000){
   return fetch(url,{...options,signal:AbortSignal.timeout(timeout)});
@@ -178,6 +181,47 @@ async function runLiveQuote(q,userId){
     return {status:409,body:{status,customerId,estimateIds:ids,message}};
   }
 }
+async function runOneTimeTest(q,userId){
+  // No customer-creation action is ever called here.
+  // Reuse a CRM customer that our backend already recorded and indexed.
+  const customerId=await existingCustomer(q);
+  if(!customerId)throw Object.assign(
+    new Error("Existing test customer not found in the DoorKnockMap CRM index. Enter the SAME phone/email used for earlier tests. No customer or estimate was created."),
+    {status:409}
+  );
+  const sdk=sdkFactory(),meta=await discover(sdk);
+  assertEstimateSchema(meta.estimateSchema,meta.estimateFields);
+  makeEstimateInputs(meta.estimateFields,q,q.items[0],customerId);
+  // This UUID is global, fixed in source, and *never* changed by the browser.
+  // Supabase's request_id PK ensures the estimate action can be attempted at
+  // most once, even under concurrent clicks/refreshes or uncertain responses.
+  const {isNew,record}=await claimQuote(q,userId);
+  if(!isNew)return {status:409,body:{
+    ...publicQuote(record),
+    message:"The ONE-TIME HOMEWORKS estimate test was already attempted. Do not retry. Review the existing test customer's estimates in HOMEWORKS."
+  }};
+  await updateQuote(q.requestId,{customer_id:customerId});
+  try{
+    const estimateId=await createEstimate(sdk,meta,q,q.items[0],customerId,0);
+    const message="Zapier returned an estimate ID. Check HOMEWORKS: verify ONE new $220 Final leaf cleanup line item, quantity 1 and correct rate before sending. Do not retry this one-time test.";
+    await updateQuote(q.requestId,{status:"created",estimate_ids:[estimateId],message});
+    return {status:200,body:{requestId:q.requestId,status:"created",customerId,
+      estimateIds:[estimateId],message}};
+  }catch(err){
+    // Earlier attempts created real, blank drafts despite a Zapier output
+    // parsing exception. Preserve the one-shot claim and NEVER retry SDK.
+    const raw=String(err?.message||"Unknown action error");
+    const secrets=[env.ZAPIER_CLIENT_ID,env.ZAPIER_CLIENT_SECRET,
+      env.D2D_SUPABASE_SECRET_KEY,env.D2D_SUPABASE_SERVICE_ROLE_KEY,
+      env.D2D_ADMIN_PIN].filter(x=>typeof x==="string"&&x.length>7);
+    const redacted=secrets.reduce((v,x)=>v.split(x).join("[REDACTED]"),raw).slice(0,210);
+    const message="One-time estimate was attempted. Zapier could not confirm the result: "+
+      redacted+" Check the existing customer in HOMEWORKS for a NEW estimate with the $220 service line. Do NOT retry.";
+    await updateQuote(q.requestId,{status:"review_required",customer_id:customerId,message}).catch(()=>{});
+    return {status:409,body:{requestId:q.requestId,status:"review_required",customerId,
+      estimateIds:[],message}};
+  }
+}
 async function route(req,res){
   const origin=originFor(req),providedOrigin=req.headers.origin||"";
   if(providedOrigin&&!origin)return json(res,403,{error:"Origin not authorized."});
@@ -188,7 +232,7 @@ async function route(req,res){
       "Access-Control-Max-Age":"3600","Vary":"Origin"});return res.end();
   }
   const url=new URL(req.url,"http://localhost");
-  if(url.pathname==="/health" && req.method==="GET")return json(res,200,{ok:true,service:"mn-lawn-pros-free-zapier",estimateMapping:"grouped-line-item-array-no-notes-v3",writeLock:"two-switch-owner-approval-v3",errorDiagnostics:"customer-preflight-v4",quoteHistory:"read-only-v1",estimateCreationPaused:HOMEWORKS_ESTIMATE_CREATION_PAUSED,estimateSchemaDiagnostics:"nested-array-v2"});
+  if(url.pathname==="/health" && req.method==="GET")return json(res,200,{ok:true,service:"mn-lawn-pros-free-zapier",estimateMapping:"grouped-line-item-array-no-notes-v3",writeLock:"two-switch-owner-approval-v3",errorDiagnostics:"customer-preflight-v4",quoteHistory:"read-only-v1",estimateCreationPaused:HOMEWORKS_ESTIMATE_CREATION_PAUSED,estimateSchemaDiagnostics:"nested-array-v2",oneTimeTestSupported:true});
   if(!isConfigured())return json(res,503,{error:"Required private environment variables not configured."},origin);
   let user;
   try{user=await authorize(req);}catch(e){return json(res,e.status||500,{error:e.message},origin);}
@@ -205,8 +249,11 @@ async function route(req,res){
         const ready=crmWritesEnabled();
         return json(res,200,{authorized:true,operationsReady:true,autoSendConfigured:false,
           mode:"zapier",liveWrites:ready,writeLockActive:!ready,estimateCreationPaused:HOMEWORKS_ESTIMATE_CREATION_PAUSED,
+          oneTimeTestArmed:ownerArmedSingleTest()&&HOMEWORKS_ESTIMATE_CREATION_PAUSED,
           operationsReason:HOMEWORKS_ESTIMATE_CREATION_PAUSED
-            ?"Creation is paused: the HOMEWORKS Zapier action creates a draft but then reports a response parsing error. Do not retry. Existing drafts may need deduplication. Read-only checks still work."
+            ?(ownerArmedSingleTest()
+              ?"Production CRM creation is paused. One protected $220 estimate test is armed for the EXISTING customer only. Owner PIN required. No retry after action."
+              :"CRM creation is paused for safety. Read-only diagnostics work; if ready, deliberately enable BOTH Render approval switches for one protected test.")
             :(ready?"Live CRM draft creation approved. Review every line item in HOMEWORKS before sending.":"CRM creation is safety-locked. Requires BOTH ZAPIER_LIVE_WRITES=true and D2D_MANUAL_WRITE_APPROVAL=approved in Render. Read-only testing remains available."),
           actions:[meta.customerAction.title,meta.estimateAction.title]},origin);
       }catch(e){return json(res,200,{authorized:false,operationsReady:false,autoSendConfigured:false,
@@ -294,11 +341,20 @@ async function route(req,res){
     if(url.pathname==="/api/status" && req.method==="GET"){
       const catalog=await readCatalog();
       const active=crmWritesEnabled();
-      if(active){try{await discover(sdkFactory());}catch{ return json(res,200,{mode:"demo",catalog,reason:"Zapier connection not ready"},origin);}}
-      return json(res,200,{mode:active?"zapier":"demo",catalog,
-        reason:HOMEWORKS_ESTIMATE_CREATION_PAUSED
-          ?"CRM creation paused because the HOMEWORKS estimate action creates drafts before throwing a response parsing error."
-          :(active?"Draft creation ready. Manual send required.":"CRM creation is safety-locked pending deliberate two-setting owner approval.")},origin);
+      const singleTest=HOMEWORKS_ESTIMATE_CREATION_PAUSED && ownerArmedSingleTest();
+      const alreadyAttempted=singleTest ? Boolean(await getQuote(ONE_TIME_TEST_REQUEST_ID)) : false;
+      if(active||singleTest&&!alreadyAttempted){
+        try{await discover(sdkFactory());}catch{
+          return json(res,200,{mode:"demo",catalog,reason:"Zapier connection not ready"},origin);
+        }
+      }
+      return json(res,200,{
+        mode:active?"zapier":(singleTest&&!alreadyAttempted?"one-time-test":"demo"),catalog,
+        controlledTestAlreadyAttempted:alreadyAttempted,
+        reason:singleTest
+          ?(alreadyAttempted?"One-time test already attempted. Review HOMEWORKS; production CRM creation remains paused.":"One-time protected test ARMED for one existing customer and one $220 leaf estimate. Owner PIN required.")
+          :(HOMEWORKS_ESTIMATE_CREATION_PAUSED?"Production CRM creation paused to prevent duplicate estimates.":"CRM creation requires both Render approval settings.")
+      },origin);
     }
     // Read-only troubleshooting: list IDs already recorded for this signed-in
     // user. The response does NOT include private quote payloads or CRM keys.
@@ -319,6 +375,25 @@ async function route(req,res){
       }));
       return json(res,200,{attempts,
         disclaimer:"Recorded action IDs are not proof an estimate exists in HOMEWORKS. Reconcile them in the CRM before retrying."},origin);
+    }
+    // The sole authorized write path while production CRM creation stays paused.
+    // Requires owner login, owner PIN, TWO Render approval flags, an existing
+    // indexed CRM customer, exactly one $220 leaf quote, and a globally fixed
+    // one-time request ID with database PK deduplication.
+    if(url.pathname==="/api/homeworks/one-time-test" && req.method==="POST"){
+      if(!HOMEWORKS_ESTIMATE_CREATION_PAUSED || !ownerArmedSingleTest())
+        return json(res,403,{error:"One-time CRM test is not armed. Ordinary CRM creation is still paused."},origin);
+      if(user!==env.D2D_OWNER_USER_ID ||
+         !secureStringEq(req.headers["x-admin-pin"],env.D2D_ADMIN_PIN))
+        return json(res,403,{error:"Owner account and owner PIN are required for the one-time CRM test."},origin);
+      // Cheap ledger check before expensive validation; never retry an action.
+      const prior=await getQuote(ONE_TIME_TEST_REQUEST_ID);
+      if(prior)return json(res,409,{...publicQuote(prior),
+        message:"One-time HOMEWORKS test already attempted. Review your existing test customer's estimates; no additional action was run."},origin);
+      const raw=await readBody(req);
+      const q=validateOneTimeTestQuote(validateQuote(raw,await readCatalog()));
+      const result=await runOneTimeTest(q,user);
+      return json(res,result.status,result.body,origin);
     }
     if(url.pathname==="/api/quotes" && req.method==="POST"){
       if(HOMEWORKS_ESTIMATE_CREATION_PAUSED)return json(res,503,{error:"Estimate creation is paused to prevent duplicate HOMEWORKS estimates. Zapier is creating drafts but failing to confirm them. Check existing HOMEWORKS drafts; do not retry until integration response is repaired."},origin);
