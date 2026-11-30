@@ -67,6 +67,8 @@ export function makeCustomerInputs(fields, q) {
  * persisted the expected line item. The first actual draft still needs review.
  */
 export function assertEstimateFieldMapping(fields){
+  ensure((Array.isArray(fields)?fields:[]).some(f=>f?.type==="fieldset" && typeof f.key==="string" && Array.isArray(f.fields)),
+    "HOMEWORKS Create Estimate is missing the line-item fieldset. Refusing a flat/incomplete estimate.");
   const map=fieldMap(fields,estimateNames);
   for(const semantic of ["customer","item","quantity","rate"]){
     ensure(typeof map[semantic]==="string" && map[semantic].length>0,
