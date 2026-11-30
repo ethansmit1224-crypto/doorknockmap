@@ -223,6 +223,26 @@ async function route(req,res){
       return json(res,200,{mode:active?"zapier":"demo",catalog,
         reason:active?"Draft creation ready. Manual send required.":"CRM creation is safety-locked pending deliberate two-setting owner approval."},origin);
     }
+    // Read-only troubleshooting: list IDs already recorded for this signed-in
+    // user. The response does NOT include private quote payloads or CRM keys.
+    // Supabase remains server-only and RLS-protected.
+    if(url.pathname==="/api/quotes/recent" && req.method==="GET"){
+      const rows=await db("d2d_quote_state",{
+        query:"user_id=eq."+encodeURIComponent(user)+
+          "&select=request_id,status,customer_id,estimate_ids,message,created_at"+
+          "&order=created_at.desc&limit=10"
+      });
+      const attempts=(Array.isArray(rows)?rows:[]).map(row=>({
+        requestId:row.request_id,
+        status:row.status,
+        customerId:row.customer_id||null,
+        estimateIds:Array.isArray(row.estimate_ids)?row.estimate_ids:[],
+        message:String(row.message||"").slice(0,360),
+        createdAt:row.created_at
+      }));
+      return json(res,200,{attempts,
+        disclaimer:"Recorded action IDs are not proof an estimate exists in HOMEWORKS. Reconcile them in the CRM before retrying."},origin);
+    }
     if(url.pathname==="/api/quotes" && req.method==="POST"){
       if(!crmWritesEnabled())return json(res,503,{error:"CRM draft creation is safety-locked. Requires owner approval in BOTH Render environment settings: ZAPIER_LIVE_WRITES=true and D2D_MANUAL_WRITE_APPROVAL=approved."},origin);
       const q=validateQuote(await readBody(req),await readCatalog());
