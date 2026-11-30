@@ -63,7 +63,7 @@
     </div>
   </section>
   <section id="page-activity" class="hidden"><div class="heading"><div><div class="eyebrow">FIELD SALES / RESULTS</div><h1>Quote activity</h1><p>Quotes submitted during this browser session. Demo records are not saved to HOMEWORKS.</p></div></div><div class="action-row" style="margin-bottom:17px"><button type="button" id="export-csv" class="subbtn">Export CSV</button><span class="muted" id="activity-count">0 quotes this session</span></div><div class="card activity" id="activity-list"><div class="empty">No quotes yet. Make your first quote to see it here.</div></div></section>
-  <section id="page-settings" class="hidden"><div class="heading"><div><div class="eyebrow">OWNER / PRICING</div><h1>Packages & connection</h1><p>Edit your quick price buttons. In live mode, changing them requires the owner PIN.</p></div></div><div class="settings-grid"><div class="card settings-card"><h2>Service price cards</h2><p>Snow tiers are based only on the number of cars that fit in the driveway. Prices include tax. Leaf presets are editable convenience amounts.</p><form id="settings-form"><div id="price-settings"></div><div class="field hidden" id="admin-wrap"><label for="admin-pin">Owner PIN *</label><input type="password" id="admin-pin" autocomplete="off" placeholder="Required for live edits" /></div><div class="action-row" style="margin-top:19px"><button class="main-action" style="width:auto;flex:1" type="submit">Save package prices</button><button type="button" class="subbtn" id="reset-settings">Restore defaults</button></div></form><div class="note">The minimums ($220 standalone / $110 qualified anchor) and $110/man-hour safeguard are enforced server-side, even if someone edits their browser.</div></div><div class="card settings-card" id="homeworks-connect"><h2>HOMEWORKS through Zapier Free</h2><p>Link HOMEWORKS to your Zapier account. CRM credentials stay in Zapier, not in this public app.</p><div class="field"><label for="api-origin">Backend HTTPS URL (not a secret)</label><input class="hw-url" type="url" id="api-origin" placeholder="https://your-private-quote-api.example.com" autocomplete="url" /></div><div class="hw-actions"><button type="button" class="subbtn" id="save-api">Save URL & check</button><button type="button" class="subbtn" id="start-oauth">Open Zapier connections</button></div><p class="hidden" id="hw-auth-wrap" style="margin-top:13px"><a target="_blank" rel="noopener" id="hw-auth-link" href="#">Connect HOMEWORKS in Zapier</a></p><div class="hw-actions"><button type="button" class="subbtn" id="test-oauth">Test Zapier actions</button><button type="button" class="subbtn" id="copy-user-id">Copy my login ID</button><button type="button" class="subbtn" id="refresh-oauth">Refresh status</button></div><div class="hw-status" id="hw-status">Not checked yet. The backend requires your DoorKnockMap Account sign-in.</div><p style="margin-top:11px">The backend discovers customer and estimate actions from your connected Zapier account. You send the estimates yourself in HOMEWORKS.</p></div><div class="status-panel"><b id="settings-mode">Demo only</b><p id="settings-description">This version works as a demo. Nothing is sent to your CRM until a backend automation is connected.</p><p style="margin-top:13px">After Zapier is connected, this tool creates customer records and estimate drafts. It does NOT automatically text or email the homeowner.</p><p style="margin-top:13px"><b>Snow quote details</b><br/>2-car, 3-car, or 4+-car. Full season, tax included. Snow route approval stays with the owner.</p></div></div></section>
+  <section id="page-settings" class="hidden"><div class="heading"><div><div class="eyebrow">OWNER / PRICING</div><h1>Packages & connection</h1><p>Edit your quick price buttons. In live mode, changing them requires the owner PIN.</p></div></div><div class="settings-grid"><div class="card settings-card"><h2>Service price cards</h2><p>Snow tiers are based only on the number of cars that fit in the driveway. Prices include tax. Leaf presets are editable convenience amounts.</p><form id="settings-form"><div id="price-settings"></div><div class="field hidden" id="admin-wrap"><label for="admin-pin">Owner PIN *</label><input type="password" id="admin-pin" autocomplete="off" placeholder="Required for live edits" /></div><div class="action-row" style="margin-top:19px"><button class="main-action" style="width:auto;flex:1" type="submit">Save package prices</button><button type="button" class="subbtn" id="reset-settings">Restore defaults</button></div></form><div class="note">The minimums ($220 standalone / $110 qualified anchor) and $110/man-hour safeguard are enforced server-side, even if someone edits their browser.</div></div><div class="card settings-card" id="homeworks-connect"><h2>HOMEWORKS through Zapier Free</h2><p>Link HOMEWORKS to your Zapier account. CRM credentials stay in Zapier, not in this public app.</p><div class="field"><label for="api-origin">Backend HTTPS URL (not a secret)</label><input class="hw-url" type="url" id="api-origin" placeholder="https://your-private-quote-api.example.com" autocomplete="url" /></div><div class="hw-actions"><button type="button" class="subbtn" id="save-api">Save URL & check</button><button type="button" class="subbtn" id="start-oauth">Open Zapier connections</button></div><p class="hidden" id="hw-auth-wrap" style="margin-top:13px"><a target="_blank" rel="noopener" id="hw-auth-link" href="#">Connect HOMEWORKS in Zapier</a></p><div class="hw-actions"><button type="button" class="subbtn" id="test-oauth">Test Zapier actions</button><button type="button" class="subbtn" id="copy-user-id">Copy my login ID</button><button type="button" class="subbtn" id="refresh-oauth">Refresh status</button></div><div class="hw-status" id="hw-status">Not checked yet. The backend requires your DoorKnockMap Account sign-in.</div><div class="hw-actions"><button type="button" class="subbtn" id="check-crm-activity">Check past CRM attempts (read-only)</button></div><div class="hw-status" id="crm-attempts" aria-live="polite">Shows saved customer and estimate IDs from previous attempts. This never creates records.</div><p style="margin-top:11px">The backend discovers customer and estimate actions from your connected Zapier account. You send the estimates yourself in HOMEWORKS.</p></div><div class="status-panel"><b id="settings-mode">Demo only</b><p id="settings-description">This version works as a demo. Nothing is sent to your CRM until a backend automation is connected.</p><p style="margin-top:13px">After Zapier is connected, this tool creates customer records and estimate drafts. It does NOT automatically text or email the homeowner.</p><p style="margin-top:13px"><b>Snow quote details</b><br/>2-car, 3-car, or 4+-car. Full season, tax included. Snow route approval stays with the owner.</p></div></div></section>
   <div class="footer">MN Lawn Pros D2D Quick Quote v3 &middot; Demo until your CRM automation is connected.</div>
   </div>
 </main></div>
@@ -177,6 +177,48 @@ try{const rep=localStorage.getItem('mnpros_d2d_v3_rep');if(rep)$('rep').value=re
 function setConnectionMessage(text){$('hw-status').textContent=text;}
 function setApiUrl(){const input=$('api-origin').value.trim().replace(/\/$/,'');try{const u=new URL(input);if(u.protocol!=='https:'&&!['127.0.0.1','localhost'].includes(u.hostname)||u.pathname!=='/'||u.search||u.hash)throw Error('Use the private API HTTPS origin only.');localStorage.setItem(D2D_API_KEY,u.origin);setConnectionMessage('Saved. Checking your backend and DoorKnockMap login...');detectMode();updateHomeworksStatus();}catch(e){message('Invalid URL',e.message,true);}}
 async function updateHomeworksStatus(){try{const r=await d2dRequest('/api/homeworks/status');const j=await r.json();if(!r.ok)throw Error(j.error||'Request rejected');setConnectionMessage('Zapier HOMEWORKS: '+(j.authorized?'connected':'not connected')+' · Create customer/estimate: '+(j.operationsReady?'available':'needs setup')+' · Live draft creation: '+(j.liveWrites?'enabled':'off')+'. You must send quotes manually. '+(j.operationsReason||''));}catch(e){setConnectionMessage(e.message||'Could not reach private backend');}}
+async function checkRecentCrmAttempts(){
+ const target=$('crm-attempts');
+ target.textContent='Checking saved CRM attempt history...';
+ try{
+  const response=await d2dRequest('/api/quotes/recent');
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw Error(data.error||('Read-only history request failed (HTTP '+response.status+').'));
+  if(!Array.isArray(data.attempts))throw Error('Unexpected CRM history response.');
+  target.replaceChildren();
+  const heading=document.createElement('strong');
+  heading.textContent='Saved CRM attempts ('+data.attempts.length+', most recent first)';
+  target.append(heading);
+  if(data.attempts.length===0){
+   const empty=document.createElement('p');
+   empty.textContent='No attempts were recorded in the backend ledger. A failed action could have stopped before it was saved.';
+   target.append(empty);
+  }
+  for(const attempt of data.attempts){
+   const row=document.createElement('div');
+   row.style.cssText='margin-top:12px;padding-top:10px;border-top:1px solid #d8e5db';
+   const when=document.createElement('b');
+   const date=new Date(attempt.createdAt);
+   const dateText=Number.isFinite(date.getTime())?date.toLocaleString():String(attempt.createdAt||'Unknown time');
+   when.textContent=dateText+' — '+String(attempt.status||'Unknown state');
+   const ids=document.createElement('p');
+   ids.textContent='Recorded customer ID: '+(attempt.customerId||'Not confirmed')+
+    '\nRecorded estimate IDs: '+(Array.isArray(attempt.estimateIds)&&attempt.estimateIds.length?attempt.estimateIds.join(', '):'None confirmed');
+   ids.style.whiteSpace='pre-line';
+   const messageEl=document.createElement('small');
+   messageEl.textContent=String(attempt.message||'No error details saved.');
+   row.append(when,ids,messageEl);
+   target.append(row);
+  }
+  const foot=document.createElement('p');
+  foot.style.cssText='margin-top:13px;font-weight:600';
+  foot.textContent='Read-only result. IDs in this list are what our backend recorded, not a guarantee the CRM has the matching records. Do not resubmit until you reconcile them in HOMEWORKS.';
+  target.append(foot);
+ }catch(error){
+  target.textContent='Cannot read saved attempts: '+String(error.message||error);
+ }
+}
+$('check-crm-activity').addEventListener('click',checkRecentCrmAttempts);
 $('save-api').addEventListener('click',setApiUrl);
 $('refresh-oauth').addEventListener('click',async()=>{await detectMode();await updateHomeworksStatus();});
 $('start-oauth').addEventListener('click',()=>{window.open('https://zapier.com/app/assets/connections','_blank','noopener,noreferrer');setConnectionMessage('Connect HOMEWORKS in Zapier, add Zapier credentials privately on Render, then tap Test Zapier actions.');});
