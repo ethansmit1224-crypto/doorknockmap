@@ -1,0 +1,36 @@
+name: Test HOMEWORKS quote backend
+
+on:
+  push:
+    paths:
+      - "free-api/**"
+      - ".github/workflows/test-free-api.yml"
+  pull_request:
+    paths:
+      - "free-api/**"
+      - ".github/workflows/test-free-api.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install free-api dependencies
+        working-directory: free-api
+        run: npm install --no-audit --no-fund
+      - name: Run no-CRM-write regression tests
+        working-directory: free-api
+        run: npm test
+      - name: Syntax-check the API
+        working-directory: free-api
+        run: |
+          node --check server.mjs
+          node --check zapier.mjs
+          node --check catalog.mjs
