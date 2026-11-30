@@ -2,7 +2,7 @@
 import http from "node:http";
 import { timingSafeEqual, createHash } from "node:crypto";
 import { DEFAULT_CATALOG, validateCatalog, validateQuote } from "./catalog.mjs";
-import { sdkFactory, discover, createCustomer, createEstimate, makeCustomerInputs, makeEstimateInputs, assertEstimateFieldMapping } from "./zapier.mjs";
+import { sdkFactory, discover, createCustomer, createEstimate, makeCustomerInputs, makeEstimateInputs, assertEstimateSchema } from "./zapier.mjs";
 const env=process.env;
 const port=Number(env.PORT||3000);
 const json=(res,status,data,origin="")=>{res.writeHead(status,{
@@ -136,7 +136,8 @@ async function runLiveQuote(q,userId){
   // Ensure the SDK connection and action-field schemas work BEFORE writing quote state.
   const sdk=sdkFactory(),connection=await discover(sdk);
   // Fail closed before creating a customer if an estimate's item/rate inputs
-  // cannot be prepared. This sends nothing to Zapier or HOMEWORKS.
+  // cannot be prepared in the schema-required line-item array.
+  assertEstimateSchema(connection.estimateSchema,connection.estimateFields);
   makeCustomerInputs(connection.customerFields,q);
   for(const item of q.items)makeEstimateInputs(connection.estimateFields,q,item,"PREFLIGHT_ONLY");
   const {isNew,record}=await claimQuote(q,userId);
@@ -187,7 +188,7 @@ async function route(req,res){
       "Access-Control-Max-Age":"3600","Vary":"Origin"});return res.end();
   }
   const url=new URL(req.url,"http://localhost");
-  if(url.pathname==="/health" && req.method==="GET")return json(res,200,{ok:true,service:"mn-lawn-pros-free-zapier",estimateMapping:"separate-line-items-no-notes-v2",writeLock:"two-switch-owner-approval-v3",errorDiagnostics:"customer-preflight-v4",quoteHistory:"read-only-v1",estimateCreationPaused:HOMEWORKS_ESTIMATE_CREATION_PAUSED,estimateSchemaDiagnostics:"read-only-v1"});
+  if(url.pathname==="/health" && req.method==="GET")return json(res,200,{ok:true,service:"mn-lawn-pros-free-zapier",estimateMapping:"grouped-line-item-array-no-notes-v3",writeLock:"two-switch-owner-approval-v3",errorDiagnostics:"customer-preflight-v4",quoteHistory:"read-only-v1",estimateCreationPaused:HOMEWORKS_ESTIMATE_CREATION_PAUSED,estimateSchemaDiagnostics:"nested-array-v2"});
   if(!isConfigured())return json(res,503,{error:"Required private environment variables not configured."},origin);
   let user;
   try{user=await authorize(req);}catch(e){return json(res,e.status||500,{error:e.message},origin);}
@@ -240,31 +241,29 @@ async function route(req,res){
       const syntheticInputs=makeEstimateInputs(meta.estimateFields,sample,{
         title:"Final leaf cleanup",amount:220,description:"Remove and haul away leaves."
       },"SAMPLE-CUSTOMER-ID");
-      let schemaSummary={available:false,note:"Schema method not available in connected SDK."};
-      try{
-        if(typeof sdk.getActionInputFieldsSchema==="function"){
-          const response=await sdk.getActionInputFieldsSchema({
-            app:meta.app,actionType:"write",action:meta.estimateAction.key,
-            connection:meta.connection
-          });
-          const raw=response?.data??response;
-          const obj=raw?.schema||raw?.input_schema||raw?.json_schema||raw;
-          const props=obj?.properties||obj?.inputs?.properties||{};
-          schemaSummary={
-            available:true,rootType:String(obj?.type||"").slice(0,50),
-            topLevelKeys:Object.keys(props).slice(0,45),
-            topLevelTypes:Object.fromEntries(Object.entries(props).slice(0,45).map(([k,v])=>[k,{
-              type:String(v?.type||"").slice(0,30),
-              nestedKeys:Object.keys(v?.properties||{}).slice(0,20)
-            }])),
-            requiredKeys:Array.isArray(obj?.required)?obj.required.slice(0,40):[],
-            possibleNestedMismatch:Object.keys(syntheticInputs).filter(k=>!Object.hasOwn(props,k)).slice(0,20)
-          };
-        }
-      }catch(e){
-        schemaSummary={available:false,note:"Schema metadata lookup failed; input fields are still inspected. "+
-          String(e?.code||e?.name||"").slice(0,70)};
-      }
+      // Discovery already fetched/validated Zapier's live JSON schema.
+      // Reuse its verified shape; never run a CRM action for diagnostics.
+      const verifiedMap=assertEstimateSchema(meta.estimateSchema,meta.estimateFields);
+      const raw=meta.estimateSchema?.data??meta.estimateSchema;
+      const obj=raw?.schema||raw?.input_schema||raw?.json_schema||raw;
+      const props=obj?.properties||{};
+      const itemSchema=props[verifiedMap.lineGroup]?.items||{};
+      const schemaSummary={
+        available:true,rootType:String(obj?.type||"").slice(0,50),
+        topLevelKeys:Object.keys(props).slice(0,45),
+        topLevelTypes:Object.fromEntries(Object.entries(props).slice(0,45).map(([k,v])=>[k,{
+          type:String(v?.type||"").slice(0,30),
+          nestedKeys:Object.keys(v?.properties||{}).slice(0,20)
+        }])),
+        requiredKeys:Array.isArray(obj?.required)?obj.required.slice(0,40):[],
+        lineItemGroupKey:verifiedMap.lineGroup,
+        lineItemArrayItemType:String(itemSchema.type||"").slice(0,30),
+        lineItemArrayItemKeys:Object.keys(itemSchema.properties||{}).slice(0,25),
+        lineItemArrayRequiredKeys:Array.isArray(itemSchema.required)?itemSchema.required.slice(0,20):[],
+        possibleNestedMismatch:Object.keys(syntheticInputs).filter(k=>!Object.hasOwn(props,k)).slice(0,20),
+        groupedLineItemValid:Array.isArray(syntheticInputs[verifiedMap.lineGroup])&&
+          syntheticInputs[verifiedMap.lineGroup].length===1
+      };
       return json(res,200,{
         safe:true,readOnly:true,estimateCreationPaused:HOMEWORKS_ESTIMATE_CREATION_PAUSED,
         actionKey:String(meta.estimateAction.key||"").slice(0,100),
@@ -282,11 +281,15 @@ async function route(req,res){
         customer:{firstName:"Demo",lastName:"DryRun",email:"test@example.invalid",phone:"7635550100"},
         property:{address:"123 Example Street",city:"Example",zip:"55398"}
       });
-      const mapped=assertEstimateFieldMapping(meta.estimateFields);
+      const mapped=assertEstimateSchema(meta.estimateSchema,meta.estimateFields);
+      const sample=makeEstimateInputs(meta.estimateFields,{},{title:"Final leaf cleanup",amount:220,description:"Leaf removal"},"TEST-CUSTOMER-ID");
+      const group=sample[mapped.lineGroup];
       return json(res,200,{ok:true,mode:"zapier",actions:[meta.customerAction.title,meta.estimateAction.title],
-        lineItemsMapped:Boolean(mapped.item && mapped.quantity && mapped.rate && mapped.customer),
+        lineItemsMapped:Array.isArray(group)&&group.length===1&&group[0][mapped.item]==="Final leaf cleanup"&&
+          group[0][mapped.quantity]===1&&group[0][mapped.rate]===220,
+        lineItemGroupKey:mapped.lineGroup,
         customerVisibleNotesUsed:false,
-        message:"Read-only test passed: customer required fields and separate estimate Item Name, Quantity and Rate fields were validated. Estimate Notes will stay empty. No CRM records were created."},origin);
+        message:"Read-only test passed: HOMEWORKS line items are mapped into the JSON schema's required array (one service, quantity 1, rate $220). Customer-visible notes are empty. No CRM records were created."},origin);
     }
     if(url.pathname==="/api/status" && req.method==="GET"){
       const catalog=await readCatalog();
