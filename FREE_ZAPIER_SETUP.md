@@ -1,3 +1,5 @@
+> **NOVEMBER 29, 2026 — AUTOMATIC ESTIMATE CREATION PAUSED:** We confirmed that HOMEWORKS is creating real estimates when Zapier's Create Estimate action runs, but Zapier then throws `Response needs to be JSON, form-urlencoded or parsed in middleware`. Repeated clicks created duplicate estimates even though the browser displayed an error. The backend now deliberately refuses **all new customer/estimate quote submissions** until that response issue has been resolved and end-to-end behavior verified. The read-only Zapier action test and authenticated attempt history still work. Set `ZAPIER_LIVE_WRITES=false` and `D2D_MANUAL_WRITE_APPROVAL=locked` in Render; do **not** turn the pause off merely to retry. Reconcile any existing duplicate unsent estimates in HOMEWORKS before next live test.
+
 # Free HOMEWORKS estimate connection for DoorKnockMap
 
 This is a separate, free-tier deployment of the customer/estimate backend. It **does not** use the paid HOMEWORKS GraphQL API and **does not** send emails or SMS. It creates a customer and then one HOMEWORKS draft estimate per selected service using Zapier's Homeworks actions. You manually send estimates from HOMEWORKS.
