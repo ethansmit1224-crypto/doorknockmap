@@ -251,7 +251,9 @@ async function route(req,res){
           mode:"zapier",liveWrites:ready,writeLockActive:!ready,estimateCreationPaused:HOMEWORKS_ESTIMATE_CREATION_PAUSED,
           oneTimeTestArmed:ownerArmedSingleTest()&&HOMEWORKS_ESTIMATE_CREATION_PAUSED,
           operationsReason:HOMEWORKS_ESTIMATE_CREATION_PAUSED
-            ?"Creation is paused: the HOMEWORKS Zapier action creates a draft but then reports a response parsing error. Do not retry. Existing drafts may need deduplication. Read-only checks still work."
+            ?(ownerArmedSingleTest()
+              ?"Production CRM creation is paused. One protected $220 estimate test is armed for the EXISTING customer only. Owner PIN required. No retry after action."
+              :"CRM creation is paused for safety. Read-only diagnostics work; if ready, deliberately enable BOTH Render approval switches for one protected test.")
             :(ready?"Live CRM draft creation approved. Review every line item in HOMEWORKS before sending.":"CRM creation is safety-locked. Requires BOTH ZAPIER_LIVE_WRITES=true and D2D_MANUAL_WRITE_APPROVAL=approved in Render. Read-only testing remains available."),
           actions:[meta.customerAction.title,meta.estimateAction.title]},origin);
       }catch(e){return json(res,200,{authorized:false,operationsReady:false,autoSendConfigured:false,
