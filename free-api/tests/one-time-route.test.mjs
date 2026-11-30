@@ -27,7 +27,7 @@ globalThis.fetch=async (url,opts)=>{
  }
  throw Error("Unexpected external call in no-write route test");
 };
-const {route,server}=await import("../server.mjs");
+const {route}=await import("../server.mjs");
 function req(path,pin="123456"){
  const request=Readable.from([]);
  request.url=path;
@@ -66,5 +66,4 @@ test("already attempted one-time test returns 409 without any second SDK or CRM 
 });
 test.after(()=>{
  globalThis.fetch=oldFetch;
- server.close();
 });
