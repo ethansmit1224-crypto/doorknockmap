@@ -70,13 +70,57 @@ export function assertEstimateFieldMapping(fields){
   const map=fieldMap(fields,estimateNames);
   for(const semantic of ["customer","item","quantity","rate"]){
     ensure(typeof map[semantic]==="string" && map[semantic].length>0,
-      "HOMEWORKS Create Estimate is missing the separate "+semantic+" field. Refusing to create a notes-only estimate.");
+      "HOMEWORKS Create Estimate is missing the separate "+semantic+" field. Refusing to create an incomplete estimate.");
   }
-  const lineKeys=["customer","item","quantity","rate"].map(k=>map[k]);
-  ensure(new Set(lineKeys).size===lineKeys.length,
-    "HOMEWORKS line-item fields overlap. Refusing to create a possibly incorrect estimate.");
-  ensure(!map.notes || !lineKeys.includes(map.notes),
-    "HOMEWORKS notes field overlaps a line-item field. Refusing estimate creation.");
+  // HOMEWORKS' live Zapier schema says "line_item_group" is an ARRAY, with
+  // Item Name/Quantity/Rate nested inside it. Flattening those child keys
+  // caused blank real estimates even though the Zapier action was invoked.
+  const groups=(Array.isArray(fields)?fields:[]).filter(f=>
+    f?.type==="fieldset" && typeof f.key==="string" && Array.isArray(f.fields) &&
+    [map.item,map.quantity,map.rate].every(k=>f.fields.some(child=>child?.key===k && child?.type==="input_field"))
+  );
+  ensure(groups.length===1,
+    "HOMEWORKS Create Estimate must expose exactly one line-item fieldset with Item Name, Quantity, and Rate. Refusing a flat/note-only estimate.");
+  const group=groups[0];
+  const keys=["customer","item","quantity","rate"].map(k=>map[k]);
+  ensure(new Set(keys).size===keys.length,
+    "HOMEWORKS line-item fields overlap. Refusing to create an incorrect estimate.");
+  ensure((fields||[]).some(f=>f.type==="input_field" && f.key===map.customer),
+    "HOMEWORKS Customer must be a top-level estimate input.");
+  if(map.notes)ensure(!keys.includes(map.notes) && group.key!==map.notes,
+    "HOMEWORKS Estimate Notes must be separate from line-item fields.");
+  for(const semantic of ["tax","description"]){
+    if(map[semantic])ensure(group.fields.some(f=>f.key===map[semantic]),
+      "HOMEWORKS "+semantic+" field is not within the required line-item group.");
+  }
+  return {...map,lineGroup:group.key,groupFields:group.fields};
+}
+export function assertEstimateSchema(schema,fields){
+  const map=assertEstimateFieldMapping(fields);
+  const raw=schema?.data??schema;
+  const obj=raw?.schema||raw?.input_schema||raw?.json_schema||raw;
+  ensure(obj?.type==="object" && obj?.properties && typeof obj.properties==="object",
+    "HOMEWORKS Create Estimate JSON input schema is unavailable. Refusing unverified writes.");
+  const properties=obj.properties;
+  ensure(properties[map.customer] && properties[map.lineGroup]?.type==="array",
+    "HOMEWORKS estimate schema does not define a top-level customer and line-item array.");
+  for(const semantic of ["item","quantity","rate"]){
+    ensure(!Object.hasOwn(properties,map[semantic]),
+      "HOMEWORKS estimate schema unexpectedly exposes "+semantic+" as a root input. Review mapping.");
+  }
+  const mandatory=Array.isArray(obj.required)?obj.required:[];
+  ensure(mandatory.every(k=>k===map.customer||k===map.lineGroup),
+    "HOMEWORKS estimate schema contains unknown mandatory top-level inputs.");
+  // Use the live field metadata to validate nested values. Some SDK schemas
+  // don't provide resolved item properties, so only enforce when available.
+  const itemSchema=properties[map.lineGroup]?.items;
+  if(itemSchema?.properties){
+    ensure([map.item,map.quantity,map.rate].every(k=>Object.hasOwn(itemSchema.properties,k)),
+      "HOMEWORKS line-item array does not accept required Item Name, Quantity and Rate keys.");
+    const required=Array.isArray(itemSchema.required)?itemSchema.required:[];
+    ensure(required.every(k=>map.groupFields.some(f=>f.key===k)),
+      "HOMEWORKS line-item array requires unexpected child inputs.");
+  }
   return map;
 }
 export function makeEstimateInputs(fields, q, item, customerId) {
@@ -87,35 +131,42 @@ export function makeEstimateInputs(fields, q, item, customerId) {
   const rate=Number(item.amount);
   ensure(Number.isFinite(rate) && rate>0 && Math.round(rate*100)===rate*100,
     "Invalid line-item rate; estimate not created.");
-  const entries={
-    customer: String(customerId).trim(),
-    item: item.title.trim(),
-    quantity: 1,
-    rate,
-    tax: 0,
-    description: item.description || "",
-    date: new Date().toISOString().slice(0,10)
+  const row={
+    [map.item]:item.title.trim(),
+    [map.quantity]:1,
+    [map.rate]:rate
   };
-  const out={};
-  for(const [name,value] of Object.entries(entries)){
-    if(map[name] && value!==undefined && value!==null && value!=="")out[map[name]]=value;
-  }
-  // Crucial: Zapier's Estimate Notes field is visible to the customer. Property
-  // access notes, sales rep, operational instructions and pricing do NOT belong
-  // there. Customer/property details remain in their own CRM records or the
-  // private quote ledger. Never set notes in the action request.
-  ensure(!map.notes || !Object.prototype.hasOwnProperty.call(out,map.notes),
-    "Internal notes accidentally mapped into customer-visible estimate notes.");
-  for(const f of flat(fields)){
-    if(f.is_required && (out[f.key]===undefined || out[f.key]==="")){
-      throw Error("HOMEWORKS Create Estimate requires unmapped field: "+f.title+". Refusing notes-only fallback.");
+  if(map.tax)row[map.tax]=0;
+  if(map.description && item.description)row[map.description]=item.description;
+  // Explicitly follow the live JSON schema: array of ONE object rather than
+  // top-level item_name/item_rate fields. The HOMEWORKS Zapier action supports
+  // only one service item per estimate.
+  const out={
+    [map.customer]:String(customerId).trim(),
+    [map.lineGroup]:[row]
+  };
+  if(map.date)out[map.date]=new Date().toISOString().slice(0,10);
+  // Estimate Notes are customer-visible and must not contain internal notes.
+  ensure(!map.notes || !Object.hasOwn(out,map.notes),
+    "Internal notes accidentally mapped into customer-visible Estimate Notes.");
+  for(const f of fields||[]){
+    if(f?.type==="input_field" && f.is_required &&
+       (out[f.key]===undefined || out[f.key]==="")){
+      throw Error("HOMEWORKS Create Estimate requires unmapped top-level field: "+f.title);
     }
   }
-  ensure(out[map.item]===item.title.trim() && out[map.quantity]===1 &&
-    out[map.rate]===rate && out[map.customer]===String(customerId).trim(),
-    "Prepared estimate line item failed validation.");
+  for(const f of map.groupFields){
+    if(f?.type==="input_field" && f.is_required &&
+       (row[f.key]===undefined || row[f.key]==="")){
+      throw Error("HOMEWORKS Create Estimate requires unmapped line-item field: "+f.title);
+    }
+  }
+  ensure(Array.isArray(out[map.lineGroup]) && out[map.lineGroup].length===1 &&
+    row[map.item]===item.title.trim() && row[map.quantity]===1 && row[map.rate]===rate,
+    "Prepared HOMEWORKS line-item array failed validation.");
   return out;
 }
+
 export function sdkFactory(env=process.env){
   if(!env.ZAPIER_CLIENT_ID || !env.ZAPIER_CLIENT_SECRET)throw Error("Zapier client credentials not configured. Add them privately in Render.");
   return createZapierSdk({credentials:{clientId:env.ZAPIER_CLIENT_ID,clientSecret:env.ZAPIER_CLIENT_SECRET}});
@@ -129,13 +180,14 @@ export async function discover(sdk,env=process.env){
   const {data:actions}=await sdk.listActions({app,maxItems:150});
   const customerAction=chooseAction(actions,"Create Customer","write");
   const estimateAction=chooseAction(actions,"Create Estimate","write");
-  const [{data:customerFields},{data:estimateFields}]=await Promise.all([
+  const [{data:customerFields},{data:estimateFields},{data:estimateSchema}]=await Promise.all([
     sdk.listActionInputFields({app,actionType:"write",action:customerAction.key,connection:connection.id,maxItems:100}),
-    sdk.listActionInputFields({app,actionType:"write",action:estimateAction.key,connection:connection.id,maxItems:100})
+    sdk.listActionInputFields({app,actionType:"write",action:estimateAction.key,connection:connection.id,maxItems:100}),
+    sdk.getActionInputFieldsSchema({app,actionType:"write",action:estimateAction.key,connection:connection.id})
   ]);
   ensure(flat(customerFields).length>0 && flat(estimateFields).length>0,"HOMEWORKS Zapier input fields could not be read.");
-  assertEstimateFieldMapping(estimateFields); // Fail closed before any CRM write if there is no usable item/rate mapping.
-  cached={app,connection:connection.id,customerAction,estimateAction,customerFields,estimateFields};
+  assertEstimateSchema(estimateSchema,estimateFields); // Validate nested line-item ARRAY against live schema before any CRM write.
+  cached={app,connection:connection.id,customerAction,estimateAction,customerFields,estimateFields,estimateSchema};
   cacheUntil=now+5*60*1000;
   return cached;
 }
