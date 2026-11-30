@@ -6,7 +6,8 @@ export function validateOneTimeTestQuote(q) {
     throw Object.assign(new Error("Controlled test supports exactly one leaf cleanup service."), { status: 400 });
   }
   const item = q.items[0];
-  if (item.serviceId !== "leaf-cleanup" || item.amount !== 220 || item.optionId !== "leaf-1") {
+  if (item.serviceId !== "leaf-cleanup" || item.amount !== 220 ||
+      item.optionId !== "leaf-1" || item.title !== "Final leaf cleanup") {
     throw Object.assign(new Error("Controlled test is limited to the existing customer and the standard $220 leaf cleanup preset."), { status: 400 });
   }
   if (!q.customer?.email && !q.customer?.phone) {
