@@ -29,8 +29,14 @@ function isConfigured(){return missingRequiredEnvironmentKeys().length===0;}
 // customer and estimate creation stays disabled until the owner deliberately
 // sets a second Environment setting in Render. This approval value is a safety
 // confirmation, not a password or a substitute for Supabase authentication.
+// Confirmed issue (Nov 29, 2026): Zapier HOMEWORKS Create Estimate writes
+// a real draft but throws an output parsing error. The original system could
+// create one more draft each time a user retried. Fail closed until the
+// integration response is fixed and a real end-to-end draft is verified.
+const HOMEWORKS_ESTIMATE_CREATION_PAUSED = true;
 function crmWritesEnabled(){
-  return env.ZAPIER_LIVE_WRITES==="true" && env.D2D_MANUAL_WRITE_APPROVAL==="approved";
+  return !HOMEWORKS_ESTIMATE_CREATION_PAUSED &&
+    env.ZAPIER_LIVE_WRITES==="true" && env.D2D_MANUAL_WRITE_APPROVAL==="approved";
 }
 function fetchSafe(url,options,timeout=12000){
   return fetch(url,{...options,signal:AbortSignal.timeout(timeout)});
@@ -181,7 +187,7 @@ async function route(req,res){
       "Access-Control-Max-Age":"3600","Vary":"Origin"});return res.end();
   }
   const url=new URL(req.url,"http://localhost");
-  if(url.pathname==="/health" && req.method==="GET")return json(res,200,{ok:true,service:"mn-lawn-pros-free-zapier",estimateMapping:"separate-line-items-no-notes-v2",writeLock:"two-switch-owner-approval-v3",errorDiagnostics:"customer-preflight-v4",quoteHistory:"read-only-v1"});
+  if(url.pathname==="/health" && req.method==="GET")return json(res,200,{ok:true,service:"mn-lawn-pros-free-zapier",estimateMapping:"separate-line-items-no-notes-v2",writeLock:"two-switch-owner-approval-v3",errorDiagnostics:"customer-preflight-v4",quoteHistory:"read-only-v1",estimateCreationPaused:HOMEWORKS_ESTIMATE_CREATION_PAUSED});
   if(!isConfigured())return json(res,503,{error:"Required private environment variables not configured."},origin);
   let user;
   try{user=await authorize(req);}catch(e){return json(res,e.status||500,{error:e.message},origin);}
@@ -197,7 +203,10 @@ async function route(req,res){
       try{const sdk=sdkFactory();const meta=await discover(sdk);
         const ready=crmWritesEnabled();
         return json(res,200,{authorized:true,operationsReady:true,autoSendConfigured:false,
-          mode:"zapier",liveWrites:ready,writeLockActive:!ready,operationsReason:ready?"Live CRM draft creation approved. Review every line item in HOMEWORKS before sending.":"CRM creation is safety-locked. Requires BOTH ZAPIER_LIVE_WRITES=true and D2D_MANUAL_WRITE_APPROVAL=approved in Render. Read-only testing remains available.",
+          mode:"zapier",liveWrites:ready,writeLockActive:!ready,estimateCreationPaused:HOMEWORKS_ESTIMATE_CREATION_PAUSED,
+          operationsReason:HOMEWORKS_ESTIMATE_CREATION_PAUSED
+            ?"Creation is paused: the HOMEWORKS Zapier action creates a draft but then reports a response parsing error. Do not retry. Existing drafts may need deduplication. Read-only checks still work."
+            :(ready?"Live CRM draft creation approved. Review every line item in HOMEWORKS before sending.":"CRM creation is safety-locked. Requires BOTH ZAPIER_LIVE_WRITES=true and D2D_MANUAL_WRITE_APPROVAL=approved in Render. Read-only testing remains available."),
           actions:[meta.customerAction.title,meta.estimateAction.title]},origin);
       }catch(e){return json(res,200,{authorized:false,operationsReady:false,autoSendConfigured:false,
         mode:"zapier",operationsReason:String(e.message).slice(0,260)},origin);}
@@ -221,7 +230,9 @@ async function route(req,res){
       const active=crmWritesEnabled();
       if(active){try{await discover(sdkFactory());}catch{ return json(res,200,{mode:"demo",catalog,reason:"Zapier connection not ready"},origin);}}
       return json(res,200,{mode:active?"zapier":"demo",catalog,
-        reason:active?"Draft creation ready. Manual send required.":"CRM creation is safety-locked pending deliberate two-setting owner approval."},origin);
+        reason:HOMEWORKS_ESTIMATE_CREATION_PAUSED
+          ?"CRM creation paused because the HOMEWORKS estimate action creates drafts before throwing a response parsing error."
+          :(active?"Draft creation ready. Manual send required.":"CRM creation is safety-locked pending deliberate two-setting owner approval.")},origin);
     }
     // Read-only troubleshooting: list IDs already recorded for this signed-in
     // user. The response does NOT include private quote payloads or CRM keys.
@@ -244,6 +255,7 @@ async function route(req,res){
         disclaimer:"Recorded action IDs are not proof an estimate exists in HOMEWORKS. Reconcile them in the CRM before retrying."},origin);
     }
     if(url.pathname==="/api/quotes" && req.method==="POST"){
+      if(HOMEWORKS_ESTIMATE_CREATION_PAUSED)return json(res,503,{error:"Estimate creation is paused to prevent duplicate HOMEWORKS estimates. Zapier is creating drafts but failing to confirm them. Check existing HOMEWORKS drafts; do not retry until integration response is repaired."},origin);
       if(!crmWritesEnabled())return json(res,503,{error:"CRM draft creation is safety-locked. Requires owner approval in BOTH Render environment settings: ZAPIER_LIVE_WRITES=true and D2D_MANUAL_WRITE_APPROVAL=approved."},origin);
       const q=validateQuote(await readBody(req),await readCatalog());
       const result=await runLiveQuote(q,user);
