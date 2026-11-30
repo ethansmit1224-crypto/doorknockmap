@@ -103,17 +103,5 @@ export function validateQuote(raw, catalog = DEFAULT_CATALOG) {
     delivery:{channel:text(raw.delivery?.channel,8),consent:true}
   };
 }
-export function estimateInputs(item, customerId, customer, property, rep) {
-  return {
-    customer: customerId, itemName:item.title, itemQuantity:1, itemRate:item.amount,
-    itemTaxPercent:0, itemDescription:item.description,
-    estimateNotes: [
-      item.notes,
-      "Property: " + property.address + ", " + property.city + ", MN " + property.zip,
-      "Sales rep: " + (rep || "MN Lawn Pros"),
-      item.requestedDate ? "Requested date: " + item.requestedDate : "",
-      item.taxIncluded ? "Do not add tax; quoted seasonal price is tax-inclusive." : "",
-      "Draft only. Send to homeowner manually in HOMEWORKS."
-    ].filter(Boolean).join("\n")
-  };
-}
+// Estimate SDK inputs are constructed ONLY by zapier.mjs from the live HOMEWORKS
+// JSON schema. Do not reintroduce flat line items or customer-visible notes here.
