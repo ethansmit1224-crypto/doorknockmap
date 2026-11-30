@@ -59,9 +59,9 @@ test("HOMEWORKS schema validates nested line-item group and rejects flat line it
  assert.throws(()=>assertEstimateSchema(flatSchema,liveFields),/line-item array/);
 });
 test("one real item is inside line_item_group array; NO root item keys or visible notes",()=>{
- const result=makeEstimateInputs(liveFields,q,leaf,"3196489");
+ const result=makeEstimateInputs(liveFields,q,leaf,"10001");
  assert.deepEqual(result,{
-  customer:"3196489",
+  customer:"10001",
   line_item_group:[{
    item_name:"Final leaf cleanup",
    item_quantity:1,
@@ -83,7 +83,7 @@ test("snow quote also has exactly one grouped item with numeric rate, qty and ze
  const result=makeEstimateInputs(liveFields,q,{
   title:"Seasonal snow removal - 3-car driveway",amount:815,
   description:"Nov 1 to Apr 1, snow service",taxIncluded:true
- },"3196489");
+ },"10001");
  const rows=result.line_item_group;
  assert.equal(rows.length,1);
  assert.equal(rows[0].item_quantity,1);
@@ -98,21 +98,21 @@ test("fail closed if fieldset is absent, wrong, or child is missing",()=>{
  assert.throws(()=>assertEstimateFieldMapping(wrongGroup),/separate rate field/);
  const extra=structuredClone(liveFields);
  extra[3].fields.push({key:"undisclosed",title:"Additional required value",type:"input_field",is_required:true});
- assert.throws(()=>makeEstimateInputs(extra,q,leaf,"3196489"),/unmapped line-item field/);
+ assert.throws(()=>makeEstimateInputs(extra,q,leaf,"10001"),/unmapped line-item field/);
 });
 test("fail closed on invalid price, missing customer, unexpected required visible notes",()=>{
- assert.throws(()=>makeEstimateInputs(liveFields,q,{...leaf,amount:0},"3196489"),/Invalid line-item rate/);
- assert.throws(()=>makeEstimateInputs(liveFields,q,{...leaf,amount:220.123},"3196489"),/Invalid line-item rate/);
+ assert.throws(()=>makeEstimateInputs(liveFields,q,{...leaf,amount:0},"10001"),/Invalid line-item rate/);
+ assert.throws(()=>makeEstimateInputs(liveFields,q,{...leaf,amount:220.123},"10001"),/Invalid line-item rate/);
  assert.throws(()=>makeEstimateInputs(liveFields,q,leaf,""),/Customer ID missing/);
  const noteRequired=structuredClone(liveFields);
  noteRequired.at(-1).is_required=true;
- assert.throws(()=>makeEstimateInputs(noteRequired,q,leaf,"3196489"),/Estimate Notes/);
+ assert.throws(()=>makeEstimateInputs(noteRequired,q,leaf,"10001"),/Estimate Notes/);
 });
 test("SDK receives grouped line items, no internal notes; no actual CRM call",async()=>{
  let submitted=null;
  const result=await createEstimate({runAction:async inputs=>{submitted=inputs;return {data:[{data:{id:"ESTIMATE-123"}}]};}},
    {app:"homeworks",estimateAction:{key:"create_estimate"},connection:"stub",estimateFields:liveFields},
-   q,leaf,"3196489",0);
+   q,leaf,"10001",0);
  assert.equal(result,"ESTIMATE-123");
  assert.deepEqual(Object.keys(submitted.inputs.line_item_group[0]).sort(),
   ["item_description","item_name","item_quantity","item_rate","item_tax_percent"].sort());
