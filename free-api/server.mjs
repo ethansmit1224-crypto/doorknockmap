@@ -26,20 +26,17 @@ function missingRequiredEnvironmentKeys(){
   return missing;
 }
 function isConfigured(){return missingRequiredEnvironmentKeys().length===0;}
-// Extra safety lock: even if someone accidentally leaves ZAPIER_LIVE_WRITES=true,
-// customer and estimate creation stays disabled until the owner deliberately
-// sets a second Environment setting in Render. This approval value is a safety
-// confirmation, not a password or a substitute for Supabase authentication.
-// Confirmed issue (Nov 29, 2026): Zapier HOMEWORKS Create Estimate writes
-// a real draft but throws an output parsing error. The original system could
-// create one more draft each time a user retried. Fail closed until the
-// integration response is fixed and a real end-to-end draft is verified.
-const HOMEWORKS_ESTIMATE_CREATION_PAUSED = true;
-function ownerArmedSingleTest(){
+// The estimate action can create a draft even when Zapier cannot confirm
+// it. Keep normal submissions off by default. The owner explicitly selects
+// production after verifying the protected test draft in HOMEWORKS.
+function productionPaused(){
+  return env.D2D_HOMEWORKS_MODE !== "production";
+}
+function ownerApprovedWrites(){
   return env.ZAPIER_LIVE_WRITES==="true" && env.D2D_MANUAL_WRITE_APPROVAL==="approved";
 }
 function crmWritesEnabled(){
-  return !HOMEWORKS_ESTIMATE_CREATION_PAUSED && ownerArmedSingleTest();
+  return !productionPaused() && ownerApprovedWrites();
 }
 function fetchSafe(url,options,timeout=12000){
   return fetch(url,{...options,signal:AbortSignal.timeout(timeout)});
@@ -232,7 +229,7 @@ async function route(req,res){
       "Access-Control-Max-Age":"3600","Vary":"Origin"});return res.end();
   }
   const url=new URL(req.url,"http://localhost");
-  if(url.pathname==="/health" && req.method==="GET")return json(res,200,{ok:true,service:"mn-lawn-pros-free-zapier",estimateMapping:"grouped-line-item-array-no-notes-v3",writeLock:"two-switch-owner-approval-v3",errorDiagnostics:"customer-preflight-v4",quoteHistory:"read-only-v1",estimateCreationPaused:HOMEWORKS_ESTIMATE_CREATION_PAUSED,estimateSchemaDiagnostics:"nested-array-v2",oneTimeTestSupported:true});
+  if(url.pathname==="/health" && req.method==="GET")return json(res,200,{ok:true,service:"mn-lawn-pros-free-zapier",estimateMapping:"grouped-line-item-array-no-notes-v3",writeLock:"production-mode-owner-approval-v4",errorDiagnostics:"customer-preflight-v4",quoteHistory:"read-only-v1",estimateCreationPaused:productionPaused(),estimateSchemaDiagnostics:"nested-array-v2",oneTimeTestSupported:true});
   if(!isConfigured())return json(res,503,{error:"Required private environment variables not configured."},origin);
   let user;
   try{user=await authorize(req);}catch(e){return json(res,e.status||500,{error:e.message},origin);}
@@ -248,10 +245,10 @@ async function route(req,res){
       try{const sdk=sdkFactory();const meta=await discover(sdk);
         const ready=crmWritesEnabled();
         return json(res,200,{authorized:true,operationsReady:true,autoSendConfigured:false,
-          mode:"zapier",liveWrites:ready,writeLockActive:!ready,estimateCreationPaused:HOMEWORKS_ESTIMATE_CREATION_PAUSED,
-          oneTimeTestArmed:ownerArmedSingleTest()&&HOMEWORKS_ESTIMATE_CREATION_PAUSED,
-          operationsReason:HOMEWORKS_ESTIMATE_CREATION_PAUSED
-            ?(ownerArmedSingleTest()
+          mode:"zapier",liveWrites:ready,writeLockActive:!ready,estimateCreationPaused:productionPaused(),
+          oneTimeTestArmed:ownerApprovedWrites()&&productionPaused(),
+          operationsReason:productionPaused()
+            ?(ownerApprovedWrites()
               ?"Production CRM creation is paused. One protected $220 estimate test is armed for the EXISTING customer only. Owner PIN required. No retry after action."
               :"CRM creation is paused for safety. Read-only diagnostics work; if ready, deliberately enable BOTH Render approval switches for one protected test.")
             :(ready?"Live CRM draft creation approved. Review every line item in HOMEWORKS before sending.":"CRM creation is safety-locked. Requires BOTH ZAPIER_LIVE_WRITES=true and D2D_MANUAL_WRITE_APPROVAL=approved in Render. Read-only testing remains available."),
@@ -312,7 +309,7 @@ async function route(req,res){
           syntheticInputs[verifiedMap.lineGroup].length===1
       };
       return json(res,200,{
-        safe:true,readOnly:true,estimateCreationPaused:HOMEWORKS_ESTIMATE_CREATION_PAUSED,
+        safe:true,readOnly:true,estimateCreationPaused:productionPaused(),
         actionKey:String(meta.estimateAction.key||"").slice(0,100),
         fields:inputFields,syntheticInputs,
         notesPresent:false,
@@ -341,7 +338,7 @@ async function route(req,res){
     if(url.pathname==="/api/status" && req.method==="GET"){
       const catalog=await readCatalog();
       const active=crmWritesEnabled();
-      const singleTest=HOMEWORKS_ESTIMATE_CREATION_PAUSED && ownerArmedSingleTest();
+      const singleTest=productionPaused() && ownerApprovedWrites();
       const alreadyAttempted=singleTest ? Boolean(await getQuote(ONE_TIME_TEST_REQUEST_ID)) : false;
       if(active||singleTest&&!alreadyAttempted){
         try{await discover(sdkFactory());}catch{
@@ -351,9 +348,9 @@ async function route(req,res){
       return json(res,200,{
         mode:active?"zapier":(singleTest&&!alreadyAttempted?"one-time-test":"demo"),catalog,
         controlledTestAlreadyAttempted:alreadyAttempted,
-        reason:singleTest
+        reason:active?"Live HOMEWORKS draft creation approved.":singleTest
           ?(alreadyAttempted?"One-time test already attempted. Review HOMEWORKS; production CRM creation remains paused.":"One-time protected test ARMED for one existing customer and one $220 leaf estimate. Owner PIN required.")
-          :(HOMEWORKS_ESTIMATE_CREATION_PAUSED?"Production CRM creation paused to prevent duplicate estimates.":"CRM creation requires both Render approval settings.")
+          :(productionPaused()?"Production CRM creation paused in Render. After verifying the protected test draft, set D2D_HOMEWORKS_MODE=production.":"CRM creation requires both Render approval settings.")
       },origin);
     }
     // Read-only troubleshooting: list IDs already recorded for this signed-in
@@ -381,8 +378,8 @@ async function route(req,res){
     // indexed CRM customer, exactly one $220 leaf quote, and a globally fixed
     // one-time request ID with database PK deduplication.
     if(url.pathname==="/api/homeworks/one-time-test" && req.method==="POST"){
-      if(!HOMEWORKS_ESTIMATE_CREATION_PAUSED || !ownerArmedSingleTest())
-        return json(res,403,{error:"One-time CRM test is not armed. Ordinary CRM creation is still paused."},origin);
+      if(!productionPaused() || !ownerApprovedWrites())
+        return json(res,403,{error:"One-time CRM test is available only in test mode with both Render approvals enabled."},origin);
       if(user!==env.D2D_OWNER_USER_ID ||
          !secureStringEq(req.headers["x-admin-pin"],env.D2D_ADMIN_PIN))
         return json(res,403,{error:"Owner account and owner PIN are required for the one-time CRM test."},origin);
@@ -396,7 +393,7 @@ async function route(req,res){
       return json(res,result.status,result.body,origin);
     }
     if(url.pathname==="/api/quotes" && req.method==="POST"){
-      if(HOMEWORKS_ESTIMATE_CREATION_PAUSED)return json(res,503,{error:"Estimate creation is paused to prevent duplicate HOMEWORKS estimates. Zapier is creating drafts but failing to confirm them. Check existing HOMEWORKS drafts; do not retry until integration response is repaired."},origin);
+      if(productionPaused())return json(res,503,{error:"Production HOMEWORKS draft creation is paused. After verifying the protected test draft in HOMEWORKS, set D2D_HOMEWORKS_MODE=production in Render."},origin);
       if(!crmWritesEnabled())return json(res,503,{error:"CRM draft creation is safety-locked. Requires owner approval in BOTH Render environment settings: ZAPIER_LIVE_WRITES=true and D2D_MANUAL_WRITE_APPROVAL=approved."},origin);
       const q=validateQuote(await readBody(req),await readCatalog());
       const result=await runLiveQuote(q,user);

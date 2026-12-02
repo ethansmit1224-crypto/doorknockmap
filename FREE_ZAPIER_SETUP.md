@@ -1,11 +1,11 @@
-> **NOVEMBER 29, 2026 — ACTUAL BLANK-ESTIMATE ROOT CAUSE FOUND; LIVE WRITES STILL PAUSED:** The connected HOMEWORKS Zapier Create Estimate JSON schema requires `line_item_group` as a **top-level array of objects**. Previous code incorrectly flattened `item_name`, `item_quantity` and `item_rate` into top-level fields. HOMEWORKS created real **blank** estimates, then Zapier reported `Response needs to be JSON, form-urlencoded or parsed in middleware`. We fixed the request shape to `{customer: "10001", line_item_group: [{item_name: "Final leaf cleanup", item_quantity: 1, item_rate: 220, ...}]}` using the live field keys and validated the shape against the SDK JSON schema. We also deleted obsolete code that used customer-visible estimate notes. **This is verified with synthetic tests, not with a new live HOMEWORKS write.** The response-parser error may be a separate HOMEWORKS integration defect. The backend intentionally keeps `estimateCreationPaused=true` so no new estimates can be created accidentally. Use read-only diagnostics until one controlled test is agreed. Also keep `ZAPIER_LIVE_WRITES=false` and `D2D_MANUAL_WRITE_APPROVAL=locked`. Review/remove old unsent duplicates directly inside HOMEWORKS.
+> **NOVEMBER 29, 2026 — ACTUAL BLANK-ESTIMATE ROOT CAUSE FOUND; LIVE WRITES STILL PAUSED:** The connected HOMEWORKS Zapier Create Estimate JSON schema requires `line_item_group` as a **top-level array of objects**. Previous code incorrectly flattened `item_name`, `item_quantity` and `item_rate` into top-level fields. HOMEWORKS created real **blank** estimates, then Zapier reported `Response needs to be JSON, form-urlencoded or parsed in middleware`. We fixed the request shape to `{customer: "10001", line_item_group: [{item_name: "Final leaf cleanup", item_quantity: 1, item_rate: 220, ...}]}` using the live field keys and validated the shape against the SDK JSON schema. We also deleted obsolete code that used customer-visible estimate notes. **This is verified with synthetic tests, not with a new live HOMEWORKS write.** The response-parser error may be a separate HOMEWORKS integration defect. The backend defaults to `estimateCreationPaused=true` until production mode is selected in Render. Use read-only diagnostics until one controlled test is agreed. Also keep `ZAPIER_LIVE_WRITES=false` and `D2D_MANUAL_WRITE_APPROVAL=locked`. Review/remove old unsent duplicates directly inside HOMEWORKS.
 
 ## Controlled final verification (one attempt only)
 
 **Status:** The HOMEWORKS Create Estimate action's required `line_item_group` array is now mapped correctly and passed the read-only action test. The separate Zapier response-parsing problem could persist even if the draft is populated.
 
-The **normal** `POST /api/quotes` route remains hard-paused. For exactly ONE test estimate:
-1. In Render, deliberately set `ZAPIER_LIVE_WRITES=true` and `D2D_MANUAL_WRITE_APPROVAL=approved` and deploy. This arms only the special `POST /api/homeworks/one-time-test` endpoint, not normal production quoting.
+The **normal** `POST /api/quotes` route stays paused while `D2D_HOMEWORKS_MODE` is unset or set to `test`. For exactly ONE test estimate:
+1. In Render, leave `D2D_HOMEWORKS_MODE` unset or set it to `test`, then set `ZAPIER_LIVE_WRITES=true` and `D2D_MANUAL_WRITE_APPROVAL=approved` and deploy. This arms only the special `POST /api/homeworks/one-time-test` endpoint, not normal production quoting.
 2. In DoorKnockMap Quick Quote, sign in as the owner. You should see **One-time CRM test armed**.
 3. Use the **same phone/email** as the existing test customer, with the standalone **Final leaf cleanup** preset priced **$220**. No snow, custom prices, or same-street add-on. Mark homeowner estimate contact consent as appropriate.
 4. Review Estimate and enter your existing **owner PIN** in the confirmation modal. Click **Attempt ONE test estimate** **once**.
@@ -85,14 +85,15 @@ If it fails, check the Zapier HOMEWORKS connection and the client ID/secret in R
 
 ## 6. Turn on *draft creation* only after testing
 
-Once read-only discovery succeeds, in the Render service's Environment settings change:
+After confirming in HOMEWORKS that the protected test created exactly one correctly populated, unsent draft, set these values in the Render service’s Environment settings:
 
+    D2D_HOMEWORKS_MODE=production
     ZAPIER_LIVE_WRITES=true
     D2D_MANUAL_WRITE_APPROVAL=approved
 
 Save and deploy. Open the Quick Quote Settings and verify the badge reports **CRM draft creation active**.
 
-**First test:** Use your own contact details or a designated test homeowner (with consent), a single $220 leaf cleanup or one snow tier, and confirm the customer's exact name, property, quoted price, tax, and estimate appears in HOMEWORKS. Verify it remains **unsent**, then manually use HOMEWORKS to send it. Do not trust a successful server response as proof of customer delivery.
+**First production quote:** Use your own contact details and one package. Confirm that HOMEWORKS has one draft with the correct customer, property, quantity, price, and tax. Review it before sending from HOMEWORKS. If Zapier reports an uncertain result, check HOMEWORKS before submitting again.
 
 For 2-car, 3-car and 4+-car snow packages, the total price includes taxes; the integration sets Zapier's line-item tax percent to 0 and asks you to verify HOMEWORKS did not add taxes automatically.
 

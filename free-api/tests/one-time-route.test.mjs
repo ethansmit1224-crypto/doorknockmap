@@ -12,6 +12,7 @@ Object.assign(process.env,{
  D2D_SUPABASE_SECRET_KEY:"sb_secret_test",
  ZAPIER_CLIENT_ID:"client_test",
  ZAPIER_CLIENT_SECRET:"secret_test",
+ D2D_HOMEWORKS_MODE:"test",
  ZAPIER_LIVE_WRITES:"true",
  D2D_MANUAL_WRITE_APPROVAL:"approved"
 });
@@ -63,6 +64,28 @@ test("already attempted one-time test returns 409 without any second SDK or CRM 
  assert.equal(r.body.customerId,"TEST-CUST");
  assert.ok(calls.some(c=>c.url.includes("d2d_quote_state?request_id=eq.")));
  assert.ok(calls.every(c=>c.method==="GET"));
+});
+test("production requires both approvals and allows normal quote validation once approved",async()=>{
+ process.env.D2D_HOMEWORKS_MODE="production";
+ process.env.D2D_MANUAL_WRITE_APPROVAL="locked";
+ try{
+  calls=[];
+  const locked=await call("/api/quotes");
+  assert.equal(locked.status,503);
+  assert.match(locked.body.error,/both Render environment settings/i);
+
+  process.env.D2D_MANUAL_WRITE_APPROVAL="approved";
+  const quote=await call("/api/quotes");
+  assert.equal(quote.status,400);
+  assert.match(quote.body.error,/invalid JSON/i);
+
+  const oneTime=await call("/api/homeworks/one-time-test");
+  assert.equal(oneTime.status,403);
+  assert.ok(calls.every(c=>c.url.endsWith("/auth/v1/user")));
+ }finally{
+  process.env.D2D_HOMEWORKS_MODE="test";
+  process.env.D2D_MANUAL_WRITE_APPROVAL="approved";
+ }
 });
 test.after(()=>{
  globalThis.fetch=oldFetch;
